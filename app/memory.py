@@ -283,6 +283,9 @@ def build_context(
 ) -> str:
     """Build a unified memory + recent conversation context block for an LLM turn."""
     memories = search_memory(user_message, agent_id=agent_id, limit=limit)
+    b2_memories = search_brain2(user_message, limit=4)
+    if b2_memories:
+        memories = memories + b2_memories
     if not memories:
         memories = list_memories(scope="global", limit=4)
 
@@ -362,6 +365,61 @@ def get_brain_summary() -> dict:
             ]
         return {"backend": backend, "total_memories": total, "categories": by_cat, "top_facts": top_facts}
 
+
+def get_brain_nodes() -> list[dict]:
+    """List all connected Brain & Memory nodes (Brain 1, Brain 2, Neon, Local/Turso)."""
+    nodes = [
+        {
+            "id": "brain-1",
+            "name": "Brain 1 (Core Commander Brain)",
+            "memory": "Memory 1",
+            "backend": "turso" if os.getenv("BRAIN_TURSO_DATABASE_URL", "").strip() else ("neon" if _pg_url() else "office.db"),
+            "active": True,
+        }
+    ]
+    b2_url = os.getenv("BRAIN2_TURSO_DATABASE_URL", "").strip()
+    b2_tok = os.getenv("BRAIN2_TURSO_AUTH_TOKEN", "").strip()
+    nodes.append(
+        {
+            "id": "brain-2",
+            "name": "Brain 2 (Strategy & Specialist Brain)",
+            "memory": "Memory 2",
+            "backend": "turso" if (b2_url and b2_tok) else "standby",
+            "active": bool(b2_url and b2_tok),
+        }
+    )
+    return nodes
+
+
+def search_brain2(query: str, limit: int = 5) -> list[dict]:
+    """Search Memory 2 (BRAIN2_TURSO_DATABASE_URL) if connected, for federated multi-brain recall."""
+    url = os.getenv("BRAIN2_TURSO_DATABASE_URL", "").strip()
+    tok = os.getenv("BRAIN2_TURSO_AUTH_TOKEN", "").strip()
+    if not (url and tok and getattr(db, "libsql", None) is not None):
+        return []
+    try:
+        b2_path = db.DB_PATH.parent / "brain2.db"
+        conn = db.libsql.connect(str(b2_path), sync_url=url, auth_token=tok)
+        conn.sync()
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS memory_items ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT DEFAULT 'global', "
+            "category TEXT DEFAULT 'general', content TEXT NOT NULL, tags TEXT DEFAULT '', "
+            "importance INTEGER DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))"
+        )
+        like = f"%{query}%"
+        rows = conn.execute(
+            "SELECT id, scope, category, content, tags, importance FROM memory_items "
+            "WHERE content LIKE ? OR tags LIKE ? ORDER BY importance DESC, id DESC LIMIT ?",
+            (like, like, limit),
+        ).fetchall()
+        return [
+            {"id": r[0], "scope": r[1], "category": r[2], "content": r[3], "tags": r[4], "importance": r[5], "source": "brain-2"}
+            for r in rows
+        ]
+    except Exception:
+        return []
+
     with db.connect() as conn:
         total = conn.execute("SELECT COUNT(*) FROM memory_items").fetchone()[0]
         by_cat = [
@@ -378,3 +436,58 @@ def get_brain_summary() -> dict:
             ).fetchall()
         ]
     return {"backend": backend, "total_memories": total, "categories": by_cat, "top_facts": top_facts}
+
+
+def get_brain_nodes() -> list[dict]:
+    """List all connected Brain & Memory nodes (Brain 1, Brain 2, Neon, Local/Turso)."""
+    nodes = [
+        {
+            "id": "brain-1",
+            "name": "Brain 1 (Core Commander Brain)",
+            "memory": "Memory 1",
+            "backend": "turso" if os.getenv("BRAIN_TURSO_DATABASE_URL", "").strip() else ("neon" if _pg_url() else "office.db"),
+            "active": True,
+        }
+    ]
+    b2_url = os.getenv("BRAIN2_TURSO_DATABASE_URL", "").strip()
+    b2_tok = os.getenv("BRAIN2_TURSO_AUTH_TOKEN", "").strip()
+    nodes.append(
+        {
+            "id": "brain-2",
+            "name": "Brain 2 (Strategy & Specialist Brain)",
+            "memory": "Memory 2",
+            "backend": "turso" if (b2_url and b2_tok) else "standby",
+            "active": bool(b2_url and b2_tok),
+        }
+    )
+    return nodes
+
+
+def search_brain2(query: str, limit: int = 5) -> list[dict]:
+    """Search Memory 2 (BRAIN2_TURSO_DATABASE_URL) if connected, for federated multi-brain recall."""
+    url = os.getenv("BRAIN2_TURSO_DATABASE_URL", "").strip()
+    tok = os.getenv("BRAIN2_TURSO_AUTH_TOKEN", "").strip()
+    if not (url and tok and getattr(db, "libsql", None) is not None):
+        return []
+    try:
+        b2_path = db.DB_PATH.parent / "brain2.db"
+        conn = db.libsql.connect(str(b2_path), sync_url=url, auth_token=tok)
+        conn.sync()
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS memory_items ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT DEFAULT 'global', "
+            "category TEXT DEFAULT 'general', content TEXT NOT NULL, tags TEXT DEFAULT '', "
+            "importance INTEGER DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))"
+        )
+        like = f"%{query}%"
+        rows = conn.execute(
+            "SELECT id, scope, category, content, tags, importance FROM memory_items "
+            "WHERE content LIKE ? OR tags LIKE ? ORDER BY importance DESC, id DESC LIMIT ?",
+            (like, like, limit),
+        ).fetchall()
+        return [
+            {"id": r[0], "scope": r[1], "category": r[2], "content": r[3], "tags": r[4], "importance": r[5], "source": "brain-2"}
+            for r in rows
+        ]
+    except Exception:
+        return []

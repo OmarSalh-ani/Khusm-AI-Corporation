@@ -207,10 +207,17 @@ def make_leader(agent_id: int):
     return db.row_to_dict(row)
 
 
-# ---- Unified Memory Vault & Commander Brain ----
+# ---- Unified Memory Vault & Multi-Brain Federation ----
 @app.get("/api/brain/summary")
 def brain_summary():
-    return memory.get_brain_summary()
+    s = memory.get_brain_summary()
+    s["nodes"] = memory.get_brain_nodes()
+    return s
+
+
+@app.get("/api/brain/nodes")
+def brain_nodes():
+    return memory.get_brain_nodes()
 
 
 @app.get("/api/memory")
