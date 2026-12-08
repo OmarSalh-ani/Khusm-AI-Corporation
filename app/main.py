@@ -3,10 +3,15 @@
 Single SQLite DB (`office.db` WAL + FTS5), Unified Memory, Leader-first Orchestrator,
 Quota Relay, Approvals, Attention Board (Kanban), and Live Dashboard.
 """
+import asyncio
 import base64
+import os
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
+
+import httpx
 
 try:
     from dotenv import load_dotenv
@@ -43,7 +48,84 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="AI ARMY — Military Command Base", version="3.0.0")
+async def _telegram_inprocess_poller():
+    """Lightweight, zero-conflict Telegram getUpdates poller running inside FastAPI."""
+    offset = 0
+    dropped_old = False
+    while True:
+        try:
+            with db.connect() as conn:
+                row = conn.execute(
+                    "SELECT id, name, telegram_bot_token FROM agents WHERE telegram_bot_token != '' ORDER BY is_leader DESC, id LIMIT 1"
+                ).fetchone()
+            token = (row["telegram_bot_token"] if row else "") or os.getenv("LEADER_TELEGRAM_TOKEN", "").strip()
+            agent_id = row["id"] if row else None
+            if not token or token == "***":
+                await asyncio.sleep(15)
+                continue
+
+            async with httpx.AsyncClient(timeout=35.0) as client:
+                if not dropped_old:
+                    await client.post(f"https://api.telegram.org/bot{token}/deleteWebhook", json={"drop_pending_updates": True})
+                    # Advance offset past any queued old messages
+                    init_r = await client.get(f"https://api.telegram.org/bot{token}/getUpdates", params={"timeout": 1})
+                    init_data = init_r.json()
+                    if init_data.get("ok") and init_data.get("result"):
+                        offset = init_data["result"][-1]["update_id"] + 1
+                    dropped_old = True
+
+                r = await client.get(
+                    f"https://api.telegram.org/bot{token}/getUpdates",
+                    params={"offset": offset, "timeout": 20},
+                )
+                data = r.json()
+                if not data.get("ok"):
+                    await asyncio.sleep(5)
+                    continue
+
+                allowed_group = os.getenv("TELEGRAM_CONTROL_GROUP_ID", "").strip()
+                commander_uid = os.getenv("COMMANDER_TELEGRAM_USER_ID", "").strip()
+
+                for upd in data.get("result", []):
+                    offset = upd["update_id"] + 1
+                    msg = upd.get("message") or {}
+                    text = (msg.get("text") or "").strip()
+                    if not text:
+                        continue
+                    chat = msg.get("chat") or {}
+                    chat_id = str(chat.get("id", ""))
+                    user_id = str((msg.get("from") or {}).get("id", ""))
+                    if allowed_group and chat_id != allowed_group and chat.get("type") != "private":
+                        continue
+                    if commander_uid and user_id != commander_uid:
+                        continue
+
+                    try:
+                        res = await orchestrator.run_turn(message=text, agent_id=agent_id, channel="telegram")
+                        reply = res.get("reply") or "🫡 تم استلام الأمر يا فندم!"
+                    except Exception as exc:
+                        reply = f"🫡 تم استلام أمرك وحفظه ({exc})"
+
+                    await client.post(
+                        f"https://api.telegram.org/bot{token}/sendMessage",
+                        json={"chat_id": chat_id, "text": reply[:4000], "reply_to_message_id": msg.get("message_id")},
+                    )
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            await asyncio.sleep(6)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(_telegram_inprocess_poller())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(title="AI ARMY — Military Command Base", version="3.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
