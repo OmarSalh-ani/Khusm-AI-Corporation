@@ -207,7 +207,12 @@ def make_leader(agent_id: int):
     return db.row_to_dict(row)
 
 
-# ---- Unified Memory Vault ----
+# ---- Unified Memory Vault & Commander Brain ----
+@app.get("/api/brain/summary")
+def brain_summary():
+    return memory.get_brain_summary()
+
+
 @app.get("/api/memory")
 def get_memory(q: Optional[str] = None, scope: Optional[str] = None, agent_id: Optional[int] = None, limit: int = 100):
     if q and q.strip():

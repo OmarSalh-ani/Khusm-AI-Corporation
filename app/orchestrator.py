@@ -51,7 +51,11 @@ async def run_turn(
             (agent["id"], session_id, channel, "user", message),
         )
 
-    # 1. Inject Unified Memory + recent conversation context
+    # 1. Auto-learn commander preferences/work context + inject Unified Memory
+    try:
+        memory.auto_learn_from_message(message, agent_id=agent["id"], channel=channel)
+    except Exception:
+        pass
     ctx = ""
     try:
         ctx = memory.build_context(agent["id"], message, session_id=session_id, limit=8)

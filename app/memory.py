@@ -179,3 +179,53 @@ def build_context(
             lines.append(f"{r['role']}: {r['content'][:300]}")
 
     return "\n".join(lines)
+
+
+LEARN_TRIGGERS = (
+    "اسمي", "شغلي", "مشروعي", "عميل", "بحب", "عايز", "لازم", "دايما", "افتكر", "احفظ",
+    "my name", "my business", "my project", "prefer", "always", "never", "remember", "client", "rule"
+)
+
+
+def auto_learn_from_message(text: str, agent_id: Optional[int] = None, channel: str = "dashboard") -> Optional[dict]:
+    """Automatically extract & store commander facts, preferences, and work context."""
+    clean = (text or "").strip()
+    if len(clean) < 10:
+        return None
+    low = clean.lower()
+    if not any(k in low for k in LEARN_TRIGGERS):
+        return None
+    # Avoid duplicate memory entries
+    with db.connect() as conn:
+        exists = conn.execute("SELECT id FROM memory_items WHERE content = ? LIMIT 1", (clean,)).fetchone()
+        if exists:
+            return None
+    category = "work_context" if any(k in low for k in ("شغلي", "مشروعي", "عميل", "business", "project", "client")) else "commander_pref"
+    return add_memory(
+        content=clean,
+        scope="global",
+        agent_id=agent_id,
+        category=category,
+        tags=f"auto,{channel}",
+        importance=3,
+    )
+
+
+def get_brain_summary() -> dict:
+    """Return a structured summary of what the Unified Brain knows about the Commander & their work."""
+    with db.connect() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM memory_items").fetchone()[0]
+        by_cat = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT category, COUNT(*) AS count FROM memory_items GROUP BY category ORDER BY count DESC"
+            ).fetchall()
+        ]
+        top_facts = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, category, content, tags, importance, created_at FROM memory_items "
+                "ORDER BY importance DESC, id DESC LIMIT 15"
+            ).fetchall()
+        ]
+    return {"total_memories": total, "categories": by_cat, "top_facts": top_facts}
