@@ -1,0 +1,24 @@
+# Local secrets & databases (NEVER commit!)
+.env
+office.db
+office.db-wal
+office.db-shm
+*.db
+*.sqlite
+*.session
+
+# Personal commander uploads
+static/uploads/*
+!static/uploads/.gitkeep
+
+# Python & tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local agent / graphflow logs
+.agent-logs/
+.graphflow-cache/
+graphflow-out/

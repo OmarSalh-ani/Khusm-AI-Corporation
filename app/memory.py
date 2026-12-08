@@ -1,0 +1,181 @@
+"""Unified Memory Engine backed by the single SQLite database (FTS5 + LIKE fallback)."""
+import re
+import sqlite3
+from typing import Optional
+
+from app import db
+
+
+def add_memory(
+    content: str,
+    scope: str = "global",
+    agent_id: Optional[int] = None,
+    category: str = "general",
+    tags: str = "",
+    importance: int = 1,
+) -> dict:
+    scope = scope if scope in ("global", "agent", "session") else "global"
+    importance = max(1, min(5, int(importance or 1)))
+    with db.connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO memory_items (scope, agent_id, category, content, tags, importance) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (scope, agent_id, category or "general", content.strip(), tags or "", importance),
+        )
+        row = conn.execute(
+            "SELECT m.*, a.name AS agent_name FROM memory_items m "
+            "LEFT JOIN agents a ON a.id = m.agent_id WHERE m.id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+    return dict(row)
+
+
+def list_memories(
+    scope: Optional[str] = None,
+    agent_id: Optional[int] = None,
+    limit: int = 100,
+) -> list[dict]:
+    clauses = []
+    params: list = []
+    if scope and scope in ("global", "agent", "session"):
+        clauses.append("m.scope = ?")
+        params.append(scope)
+    if agent_id is not None:
+        clauses.append("m.agent_id = ?")
+        params.append(agent_id)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(limit)
+    with db.connect() as conn:
+        rows = conn.execute(
+            f"SELECT m.*, a.name AS agent_name FROM memory_items m "
+            f"LEFT JOIN agents a ON a.id = m.agent_id {where} "
+            f"ORDER BY m.importance DESC, m.id DESC LIMIT ?",
+            params,
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def update_memory(memory_id: int, **fields) -> Optional[dict]:
+    allowed = {"content", "scope", "category", "tags", "importance", "agent_id"}
+    clean = {k: v for k, v in fields.items() if k in allowed and v is not None}
+    if not clean:
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT m.*, a.name AS agent_name FROM memory_items m "
+                "LEFT JOIN agents a ON a.id = m.agent_id WHERE m.id = ?",
+                (memory_id,),
+            ).fetchone()
+            return dict(row) if row else None
+    with db.connect() as conn:
+        if not conn.execute("SELECT id FROM memory_items WHERE id = ?", (memory_id,)).fetchone():
+            return None
+        sets = ", ".join(f"{k} = ?" for k in clean)
+        conn.execute(
+            f"UPDATE memory_items SET {sets}, updated_at = datetime('now') WHERE id = ?",
+            (*clean.values(), memory_id),
+        )
+        row = conn.execute(
+            "SELECT m.*, a.name AS agent_name FROM memory_items m "
+            "LEFT JOIN agents a ON a.id = m.agent_id WHERE m.id = ?",
+            (memory_id,),
+        ).fetchone()
+    return dict(row)
+
+
+def delete_memory(memory_id: int) -> bool:
+    with db.connect() as conn:
+        cur = conn.execute("DELETE FROM memory_items WHERE id = ?", (memory_id,))
+        return cur.rowcount > 0
+
+
+def _fts_query(raw: str) -> str:
+    tokens = re.findall(r"[\w\u0600-\u06FF]+", raw)
+    if not tokens:
+        return ""
+    return " OR ".join(f'"{t}"*' for t in tokens[:8])
+
+
+def search_memory(
+    query: str,
+    agent_id: Optional[int] = None,
+    scope: Optional[str] = None,
+    limit: int = 8,
+) -> list[dict]:
+    query = (query or "").strip()
+    if not query:
+        return list_memories(scope=scope, agent_id=agent_id, limit=limit)
+
+    clauses = []
+    params: list = []
+    if scope and scope in ("global", "agent", "session"):
+        clauses.append("m.scope = ?")
+        params.append(scope)
+    if agent_id is not None:
+        clauses.append("(m.scope = 'global' OR m.agent_id = ?)")
+        params.append(agent_id)
+    extra_where = f"AND {' AND '.join(clauses)}" if clauses else ""
+
+    fts_q = _fts_query(query)
+    with db.connect() as conn:
+        rows = []
+        if fts_q:
+            try:
+                rows = conn.execute(
+                    f"SELECT m.*, a.name AS agent_name FROM memory_fts f "
+                    f"JOIN memory_items m ON m.id = f.rowid "
+                    f"LEFT JOIN agents a ON a.id = m.agent_id "
+                    f"WHERE memory_fts MATCH ? {extra_where} "
+                    f"ORDER BY m.importance DESC, bm25(memory_fts) LIMIT ?",
+                    (fts_q, *params, limit),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+
+        if not rows:
+            like = f"%{query}%"
+            rows = conn.execute(
+                f"SELECT m.*, a.name AS agent_name FROM memory_items m "
+                f"LEFT JOIN agents a ON a.id = m.agent_id "
+                f"WHERE (m.content LIKE ? OR m.tags LIKE ? OR m.category LIKE ?) {extra_where} "
+                f"ORDER BY m.importance DESC, m.id DESC LIMIT ?",
+                (like, like, like, *params, limit),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def build_context(
+    agent_id: Optional[int],
+    user_message: str,
+    session_id: Optional[int] = None,
+    limit: int = 8,
+) -> str:
+    """Build a unified memory + recent conversation context block for an LLM turn."""
+    memories = search_memory(user_message, agent_id=agent_id, limit=limit)
+    if not memories:
+        memories = list_memories(scope="global", limit=4)
+
+    lines = []
+    if memories:
+        lines.append("=== UNIFIED OFFICE MEMORY ===")
+        for m in memories:
+            tag_str = f" [{m['tags']}]" if m.get("tags") else ""
+            lines.append(f"- ({m['scope']}/{m['category']}){tag_str}: {m['content']}")
+
+    with db.connect() as conn:
+        if session_id:
+            recent = conn.execute(
+                "SELECT role, content FROM logs WHERE session_id = ? AND role IN ('user','assistant') "
+                "ORDER BY id DESC LIMIT 6",
+                (session_id,),
+            ).fetchall()
+        else:
+            recent = conn.execute(
+                "SELECT role, content FROM logs WHERE role IN ('user','assistant') "
+                "ORDER BY id DESC LIMIT 6"
+            ).fetchall()
+    if recent:
+        lines.append("=== RECENT CONVERSATION ===")
+        for r in reversed(recent):
+            lines.append(f"{r['role']}: {r['content'][:300]}")
+
+    return "\n".join(lines)
