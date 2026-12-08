@@ -1,9 +1,47 @@
-"""Unified Memory Engine backed by the single SQLite database (FTS5 + LIKE fallback)."""
+"""Unified Memory Engine — supports dedicated Neon Postgres (BRAIN_DATABASE_URL) or SQLite/Turso FTS5."""
+import os
 import re
 import sqlite3
 from typing import Optional
 
 from app import db
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+    dict_row = None
+
+_PG_INITIALIZED = False
+
+
+def _pg_url() -> str:
+    url = os.getenv("BRAIN_DATABASE_URL", "").strip()
+    return url if url.startswith(("postgres://", "postgresql://")) and psycopg is not None else ""
+
+
+def _pg_connect():
+    global _PG_INITIALIZED
+    conn = psycopg.connect(_pg_url(), row_factory=dict_row, autocommit=True)
+    if not _PG_INITIALIZED:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS memory_items (
+                id SERIAL PRIMARY KEY,
+                scope TEXT NOT NULL DEFAULT 'global',
+                agent_id INTEGER,
+                category TEXT NOT NULL DEFAULT 'general',
+                content TEXT NOT NULL,
+                tags TEXT NOT NULL DEFAULT '',
+                importance INTEGER NOT NULL DEFAULT 1,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+        _PG_INITIALIZED = True
+    return conn
 
 
 def add_memory(
@@ -16,6 +54,15 @@ def add_memory(
 ) -> dict:
     scope = scope if scope in ("global", "agent", "session") else "global"
     importance = max(1, min(5, int(importance or 1)))
+    if _pg_url():
+        with _pg_connect() as conn:
+            row = conn.execute(
+                "INSERT INTO memory_items (scope, agent_id, category, content, tags, importance) "
+                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING *",
+                (scope, agent_id, category or "general", content.strip(), tags or "", importance),
+            ).fetchone()
+            return {k: str(v) if hasattr(v, "isoformat") else v for k, v in dict(row).items()}
+
     with db.connect() as conn:
         cur = conn.execute(
             "INSERT INTO memory_items (scope, agent_id, category, content, tags, importance) "
@@ -35,6 +82,23 @@ def list_memories(
     agent_id: Optional[int] = None,
     limit: int = 100,
 ) -> list[dict]:
+    if _pg_url():
+        clauses, params = [], []
+        if scope and scope in ("global", "agent", "session"):
+            clauses.append("scope = %s")
+            params.append(scope)
+        if agent_id is not None:
+            clauses.append("agent_id = %s")
+            params.append(agent_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        with _pg_connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM memory_items {where} ORDER BY importance DESC, id DESC LIMIT %s",
+                params,
+            ).fetchall()
+        return [{k: str(v) if hasattr(v, "isoformat") else v for k, v in dict(r).items()} for r in rows]
+
     clauses = []
     params: list = []
     if scope and scope in ("global", "agent", "session"):
@@ -58,6 +122,17 @@ def list_memories(
 def update_memory(memory_id: int, **fields) -> Optional[dict]:
     allowed = {"content", "scope", "category", "tags", "importance", "agent_id"}
     clean = {k: v for k, v in fields.items() if k in allowed and v is not None}
+    if _pg_url():
+        if not clean:
+            return None
+        sets = ", ".join(f"{k} = %s" for k in clean)
+        with _pg_connect() as conn:
+            row = conn.execute(
+                f"UPDATE memory_items SET {sets}, updated_at = NOW() WHERE id = %s RETURNING *",
+                (*clean.values(), memory_id),
+            ).fetchone()
+        return {k: str(v) if hasattr(v, "isoformat") else v for k, v in dict(row).items()} if row else None
+
     if not clean:
         with db.connect() as conn:
             row = conn.execute(
@@ -83,6 +158,10 @@ def update_memory(memory_id: int, **fields) -> Optional[dict]:
 
 
 def delete_memory(memory_id: int) -> bool:
+    if _pg_url():
+        with _pg_connect() as conn:
+            cur = conn.execute("DELETE FROM memory_items WHERE id = %s", (memory_id,))
+            return cur.rowcount > 0
     with db.connect() as conn:
         cur = conn.execute("DELETE FROM memory_items WHERE id = ?", (memory_id,))
         return cur.rowcount > 0
@@ -104,6 +183,24 @@ def search_memory(
     query = (query or "").strip()
     if not query:
         return list_memories(scope=scope, agent_id=agent_id, limit=limit)
+
+    if _pg_url():
+        like = f"%{query}%"
+        clauses, params = ["(content ILIKE %s OR tags ILIKE %s OR category ILIKE %s)"], [like, like, like]
+        if scope and scope in ("global", "agent", "session"):
+            clauses.append("scope = %s")
+            params.append(scope)
+        if agent_id is not None:
+            clauses.append("(scope = 'global' OR agent_id = %s)")
+            params.append(agent_id)
+        params.append(limit)
+        with _pg_connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM memory_items WHERE {' AND '.join(clauses)} "
+                f"ORDER BY importance DESC, id DESC LIMIT %s",
+                params,
+            ).fetchall()
+        return [{k: str(v) if hasattr(v, "isoformat") else v for k, v in dict(r).items()} for r in rows]
 
     clauses = []
     params: list = []
@@ -156,7 +253,7 @@ def build_context(
 
     lines = []
     if memories:
-        lines.append("=== UNIFIED OFFICE MEMORY ===")
+        lines.append("=== UNIFIED COMMANDER BRAIN MEMORY ===")
         for m in memories:
             tag_str = f" [{m['tags']}]" if m.get("tags") else ""
             lines.append(f"- ({m['scope']}/{m['category']}){tag_str}: {m['content']}")
@@ -195,11 +292,9 @@ def auto_learn_from_message(text: str, agent_id: Optional[int] = None, channel: 
     low = clean.lower()
     if not any(k in low for k in LEARN_TRIGGERS):
         return None
-    # Avoid duplicate memory entries
-    with db.connect() as conn:
-        exists = conn.execute("SELECT id FROM memory_items WHERE content = ? LIMIT 1", (clean,)).fetchone()
-        if exists:
-            return None
+    existing = search_memory(clean[:40], limit=5)
+    if any(e.get("content") == clean for e in existing):
+        return None
     category = "work_context" if any(k in low for k in ("شغلي", "مشروعي", "عميل", "business", "project", "client")) else "commander_pref"
     return add_memory(
         content=clean,
@@ -213,6 +308,25 @@ def auto_learn_from_message(text: str, agent_id: Optional[int] = None, channel: 
 
 def get_brain_summary() -> dict:
     """Return a structured summary of what the Unified Brain knows about the Commander & their work."""
+    backend = "neon_postgres" if _pg_url() else "sqlite_turso"
+    if _pg_url():
+        with _pg_connect() as conn:
+            total = conn.execute("SELECT COUNT(*) AS c FROM memory_items").fetchone()["c"]
+            by_cat = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT category, COUNT(*) AS count FROM memory_items GROUP BY category ORDER BY count DESC"
+                ).fetchall()
+            ]
+            top_facts = [
+                {k: str(v) if hasattr(v, "isoformat") else v for k, v in dict(r).items()}
+                for r in conn.execute(
+                    "SELECT id, category, content, tags, importance, created_at FROM memory_items "
+                    "ORDER BY importance DESC, id DESC LIMIT 15"
+                ).fetchall()
+            ]
+        return {"backend": backend, "total_memories": total, "categories": by_cat, "top_facts": top_facts}
+
     with db.connect() as conn:
         total = conn.execute("SELECT COUNT(*) FROM memory_items").fetchone()[0]
         by_cat = [
@@ -228,4 +342,4 @@ def get_brain_summary() -> dict:
                 "ORDER BY importance DESC, id DESC LIMIT 15"
             ).fetchall()
         ]
-    return {"total_memories": total, "categories": by_cat, "top_facts": top_facts}
+    return {"backend": backend, "total_memories": total, "categories": by_cat, "top_facts": top_facts}
