@@ -103,8 +103,18 @@ async def _telegram_inprocess_poller():
                     try:
                         res = await orchestrator.run_turn(message=text, agent_id=agent_id, channel="telegram")
                         reply = res.get("reply") or "🫡 تم استلام الأمر يا فندم!"
-                    except Exception as exc:
-                        reply = f"🫡 تم استلام أمرك وحفظه ({exc})"
+                    except httpx.HTTPStatusError as exc:
+                        code = exc.response.status_code
+                        if code == 404:
+                            reply = "⚠️ اسم الموديل مش متاح عند المزود (404). راجع GEMINI_MODEL في Render."
+                        elif code in (401, 403):
+                            reply = "⚠️ مفتاح الـ API مش مقبول (401/403). راجع GEMINI_API_KEY في Render."
+                        elif code == 429:
+                            reply = "⚠️ تم الوصول للحد المجاني المؤقت (429). جرب بعد شوية."
+                        else:
+                            reply = f"⚠️ خطأ مؤقت من مزود الذكاء الاصطناعي (HTTP {code})."
+                    except Exception:
+                        reply = "🫡 تم استلام أمرك وحفظه في غرفة القيادة (حدث خطأ مؤقت في الرد، جرب تاني)."
 
                     await client.post(
                         f"https://api.telegram.org/bot{token}/sendMessage",

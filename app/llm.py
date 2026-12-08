@@ -17,7 +17,7 @@ SUPPORTED_PROVIDERS = [
     {"id": "telegram", "name": "Telegram Bot AI (الأساسي)", "kind": "telegram", "default_model": ""},
     {"id": "openai", "name": "OpenAI (اختياري)", "kind": "openai-compatible", "default_model": "gpt-4o-mini"},
     {"id": "anthropic", "name": "Anthropic Claude", "kind": "anthropic", "default_model": "claude-sonnet-4-5"},
-    {"id": "gemini", "name": "Google Gemini", "kind": "gemini", "default_model": "gemini-2.0-flash"},
+    {"id": "gemini", "name": "Google Gemini", "kind": "gemini", "default_model": os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")},
     {"id": "deepseek", "name": "DeepSeek", "kind": "openai-compatible", "default_model": "deepseek-chat"},
     {"id": "groq", "name": "Groq", "kind": "openai-compatible", "default_model": "llama-3.3-70b-versatile"},
     {"id": "grok", "name": "xAI Grok", "kind": "openai-compatible", "default_model": "grok-2-latest"},
@@ -100,8 +100,8 @@ async def _invoke_provider(
 
         if kind == "gemini":
             resp = await client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",
-                headers={"content-type": "application/json"},
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": api_key, "content-type": "application/json"},
                 json={
                     "system_instruction": {"parts": [{"text": system}]},
                     "contents": [
@@ -197,7 +197,7 @@ async def chat(agent: dict, messages: list, custom_base_url: str = "") -> dict:
     if not api_key and provider in ("telegram", "", "openai", "gemini", "anthropic"):
         for env_p, env_k, def_m in (
             ("groq", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
-            ("gemini", "GEMINI_API_KEY", "gemini-2.0-flash"),
+            ("gemini", "GEMINI_API_KEY", os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")),
             ("openrouter", "OPENROUTER_API_KEY", "openai/gpt-4o-mini"),
             ("deepseek", "DEEPSEEK_API_KEY", "deepseek-chat"),
             ("openai", "OPENAI_API_KEY", "gpt-4o-mini"),
