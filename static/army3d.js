@@ -1,18 +1,288 @@
-/* AI ARMY 3D — Interactive Three.js Military Command Base + Articulated 3D Soldiers + Military Salute */
+/* AI ARMY 3D — MEGA MILITARY COMMAND BASE (30 Tactical Desks + Grand Supreme Commander Desk + 3D Weapons & Armory) */
 (function () {
   let scene, camera, renderer, clock;
   let radarDish = null;
   let gridHelper = null;
   let accentLight = null;
   let commanderScreenMesh = null;
-  let soldierRigs = new Map(); // agentId -> { group, rightUpper, rightLower, leftArm, head, ring, state, saluteTimer, agent }
+  let soldierRigs = new Map();
+  let deskSlots = []; // 30 permanent desk coordinates [{x, z, color}]
   let labelsContainer = null;
-  let isDragging = false, prevX = 0, camAngle = 0.25, camRadius = 14.5, camHeight = 7.2;
+  let isDragging = false, prevX = 0, camAngle = 0.28, camRadius = 27.5, camHeight = 15.5;
   let autoOrbit = true;
   let dataPulses = [];
   let initialized = false;
 
-  const UNIFORM_COLORS = [0x2f4f3e, 0x2a3f54, 0x3b4d3b, 0x36454f, 0x4a5538, 0x2c3e50];
+  const SECTOR_COLORS = [0xf59e0b, 0x06b6d4, 0x22c55e, 0xa855f7];
+  const UNIFORM_COLORS = [0x355e3b, 0x2b4560, 0x425638, 0x3b4958, 0x4f5d3a, 0x2e4053];
+
+  function createRifleMesh(accentColor) {
+    const rifle = new THREE.Group();
+    const gunMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.25 });
+    const glowMat = new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.7 });
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.15, 8), gunMat);
+    barrel.rotation.z = Math.PI / 2;
+    rifle.add(barrel);
+
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.09), gunMat);
+    receiver.position.set(-0.1, -0.02, 0);
+    rifle.add(receiver);
+
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.08), gunMat);
+    stock.position.set(-0.46, -0.04, 0);
+    rifle.add(stock);
+
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.24, 0.07), glowMat);
+    mag.position.set(0.02, -0.16, 0);
+    mag.rotation.z = 0.22;
+    rifle.add(mag);
+
+    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.24, 8), glowMat);
+    scope.rotation.z = Math.PI / 2;
+    scope.position.set(-0.06, 0.1, 0);
+    rifle.add(scope);
+
+    return rifle;
+  }
+
+  function createTacticalDesk(x, z, accentColor) {
+    const desk = new THREE.Group();
+    desk.position.set(x, 0, z);
+
+    const deskMat = new THREE.MeshStandardMaterial({ color: 0x1e2a38, metalness: 0.5, roughness: 0.4 });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.4 });
+    const glowMat = new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.55, roughness: 0.2 });
+
+    // Desk tabletop
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.1, 0.9), deskMat);
+    top.position.y = 0.88;
+    desk.add(top);
+
+    // Glowing front accent bar
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(1.87, 0.05, 0.05), glowMat);
+    trim.position.set(0, 0.88, -0.45);
+    desk.add(trim);
+
+    // Legs
+    [-0.82, 0.82].forEach(lx => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.86, 0.78), legMat);
+      leg.position.set(lx, 0.43, 0);
+      desk.add(leg);
+    });
+
+    // Dual Hologram Monitors (angled slightly inward)
+    [-0.42, 0.42].forEach((mx, idx) => {
+      const stand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.08), legMat);
+      stand.position.set(mx, 1.05, -0.22);
+      desk.add(stand);
+
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.42, 0.04), glowMat);
+      screen.position.set(mx, 1.32, -0.22);
+      screen.rotation.y = idx === 0 ? 0.14 : -0.14;
+      desk.add(screen);
+    });
+
+    // Keyboard
+    const kb = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.04, 0.2), legMat);
+    kb.position.set(0, 0.95, 0.18);
+    desk.add(kb);
+
+    // Tactical Chair behind desk
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.58), legMat);
+    seat.position.set(0, 0.52, 0.85);
+    desk.add(seat);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.72, 0.08), legMat);
+    back.position.set(0, 0.88, 1.12);
+    desk.add(back);
+    const chairPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.18, 0.5, 8), legMat);
+    chairPost.position.set(0, 0.25, 0.85);
+    desk.add(chairPost);
+
+    // Side Weapon Stand + 3D Assault Rifle mounted right on the desk!
+    const rifle = createRifleMesh(accentColor);
+    rifle.position.set(0.98, 0.85, 0.0);
+    rifle.rotation.z = 1.35;
+    desk.add(rifle);
+
+    scene.add(desk);
+  }
+
+  function createArmoryRack(x, z, rotY) {
+    const armory = new THREE.Group();
+    armory.position.set(x, 0, z);
+    armory.rotation.y = rotY;
+
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.35 });
+    const back = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.8, 0.25), frameMat);
+    back.position.y = 1.4;
+    armory.add(back);
+
+    const header = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 0.18, 0.35),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.55 })
+    );
+    header.position.y = 2.85;
+    armory.add(header);
+
+    // 6 Mounted 3D Rifles
+    for (let i = 0; i < 6; i++) {
+      const r = createRifleMesh(i % 2 === 0 ? 0x22c55e : 0xf59e0b);
+      r.scale.setScalar(1.35);
+      r.position.set(-2.2 + i * 0.88, 1.45, 0.28);
+      r.rotation.z = Math.PI / 2;
+      armory.add(r);
+    }
+
+    // Stacked Military Ammo Crates beside rack
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.7, metalness: 0.2 });
+    [[-3.6, 0.4, 0.4], [-3.6, 1.2, 0.4], [3.6, 0.4, 0.4]].forEach(([cx, cy, cz]) => {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.78, 0.8), crateMat);
+      crate.position.set(cx, cy, cz);
+      armory.add(crate);
+    });
+
+    scene.add(armory);
+  }
+
+  function buildGrandCommanderHQ() {
+    const hq = new THREE.Group();
+    hq.position.set(0, 0, -12.8);
+
+    const stageMat = new THREE.MeshStandardMaterial({ color: 0x162030, metalness: 0.55, roughness: 0.35 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.45, metalness: 0.75, roughness: 0.2 });
+    const holoMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 0.55, roughness: 0.15 });
+
+    // Double-tier elevated armored stage
+    const tier1 = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.45, 6.2), stageMat);
+    tier1.position.y = 0.22;
+    hq.add(tier1);
+    const tier2 = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.45, 5.0), stageMat);
+    tier2.position.y = 0.68;
+    hq.add(tier2);
+
+    // Front Gold Command Steps
+    const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.24, 1.0), goldMat);
+    step.position.set(0, 0.12, 3.4);
+    hq.add(step);
+
+    // HUGE U-Shaped Executive Supreme Commander Desk
+    const deskMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.6, roughness: 0.3 });
+    const mainDesk = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.05, 1.2), deskMat);
+    mainDesk.position.set(0, 1.42, 0.8);
+    hq.add(mainDesk);
+    [-2.4, 2.4].forEach(sx => {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.05, 2.6), deskMat);
+      wing.position.set(sx, 1.42, -0.4);
+      hq.add(wing);
+    });
+    const goldStrip = new THREE.Mesh(new THREE.BoxGeometry(5.7, 0.08, 0.08), goldMat);
+    goldStrip.position.set(0, 1.92, 1.42);
+    hq.add(goldStrip);
+
+    // 3 Panoramic Curved Holographic War-Room Screens on Commander Desk
+    [-1.75, 0, 1.75].forEach((sx, i) => {
+      const scr = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.85, 0.06), holoMat);
+      scr.position.set(sx, 2.45, 0.55);
+      scr.rotation.y = i === 0 ? 0.28 : (i === 2 ? -0.28 : 0);
+      hq.add(scr);
+    });
+
+    // Commander High-Back Executive Throne Chair
+    const throne = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.65, 0.25), deskMat);
+    throne.position.set(0, 1.85, -0.8);
+    hq.add(throne);
+
+    // Elevated Commander Portrait Hologram Frame (facing forward toward camera!)
+    const pFrame = new THREE.Mesh(new THREE.BoxGeometry(3.1, 3.1, 0.16), goldMat);
+    pFrame.position.set(0, 3.9, -2.1);
+    hq.add(pFrame);
+
+    commanderScreenMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.85, 2.85),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x1e293b, emissiveIntensity: 0.5 })
+    );
+    commanderScreenMesh.position.set(0, 3.9, -2.01);
+    hq.add(commanderScreenMesh);
+
+    scene.add(hq);
+  }
+
+  function buildBaseEnvironment() {
+    // Massive Armored Command Hall Floor (42m x 36m)
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(42, 0.4, 36),
+      new THREE.MeshStandardMaterial({ color: 0x0e1622, roughness: 0.82, metalness: 0.22 })
+    );
+    floor.position.y = -0.2;
+    scene.add(floor);
+
+    gridHelper = new THREE.GridHelper(40, 40, 0x22c55e, 0x1e293b);
+    gridHelper.position.y = 0.01;
+    scene.add(gridHelper);
+
+    // Fortified Bunker Perimeter Walls (Back, Left, Right)
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x141e2c, roughness: 0.7, metalness: 0.35 });
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(42, 6.5, 0.6), wallMat);
+    backWall.position.set(0, 3.25, -17.8);
+    scene.add(backWall);
+
+    [-20.8, 20.8].forEach(wx => {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 5.2, 36), wallMat);
+      sideWall.position.set(wx, 2.6, 0);
+      scene.add(sideWall);
+    });
+
+    // Grand Supreme Commander HQ
+    buildGrandCommanderHQ();
+
+    // 30 Permanent 3D Tactical Workstations (5 rows x 6 columns)
+    deskSlots = [];
+    const cols = 6;
+    const rows = 5;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        // Wide center aisle between col 2 and col 3
+        const x = (c - 2.5) * 4.4 + (c >= 3 ? 1.2 : -1.2);
+        const z = -5.5 + r * 4.4;
+        const color = SECTOR_COLORS[(r + c) % SECTOR_COLORS.length];
+        createTacticalDesk(x, z, color);
+        deskSlots.push({ x, z, color });
+      }
+    }
+
+    // 2 Large Illuminated 3D Armory Weapon Racks (Left & Right Flanks)
+    createArmoryRack(-18.2, -3.5, Math.PI / 2);
+    createArmoryRack(18.2, -3.5, -Math.PI / 2);
+
+    // Rotating Radar Tower (Back-Right)
+    const tower = new THREE.Group();
+    tower.position.set(16.5, 0, -14.2);
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.4, 5.5, 12),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 })
+    );
+    mast.position.y = 2.75;
+    tower.add(mast);
+    radarDish = new THREE.Mesh(
+      new THREE.ConeGeometry(1.3, 0.7, 16, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 0.35, wireframe: true })
+    );
+    radarDish.position.y = 5.7;
+    radarDish.rotation.z = Math.PI / 3;
+    tower.add(radarDish);
+    scene.add(tower);
+
+    // Flying Tactical Data Orbs between Commander HQ and Desks
+    for (let i = 0; i < 8; i++) {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 10, 10),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x22c55e : 0xf59e0b })
+      );
+      scene.add(orb);
+      dataPulses.push({ mesh: orb, slotIdx: (i * 3) % 30, phase: i * 0.9 });
+    }
+  }
 
   function createSoldierRig(agent, idx) {
     const group = new THREE.Group();
@@ -23,19 +293,16 @@
     const armorMat = new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.45, metalness: 0.35 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6, metalness: 0.4 });
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xd9a78b, roughness: 0.65 });
-    const accentMat = new THREE.MeshStandardMaterial({
-      color: accentColor, emissive: accentColor, emissiveIntensity: 0.35, roughness: 0.3, metalness: 0.6
-    });
+    const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.45 });
 
-    // Glowing tactical base ring
-    const ringGeo = new THREE.RingGeometry(0.55, 0.72, 32);
-    const ringMat = new THREE.MeshBasicMaterial({ color: accentColor, side: THREE.DoubleSide, transparent: true, opacity: 0.75 });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.58, 0.76, 28),
+      new THREE.MeshBasicMaterial({ color: accentColor, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+    );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.02;
+    ring.position.y = 0.03;
     group.add(ring);
 
-    // Legs & Boots
     [-0.17, 0.17].forEach(x => {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.75, 0.24), armorMat);
       leg.position.set(x, 0.45, 0);
@@ -45,35 +312,27 @@
       group.add(boot);
     });
 
-    // Torso + Tactical Vest + Rank Stripe
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.78, 0.34), armorMat);
     torso.position.y = 1.22;
     group.add(torso);
-
     const vest = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.46, 0.38), darkMat);
     vest.position.y = 1.26;
     group.add(vest);
-
-    const rankBar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.4), accentMat);
+    const rankBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.4), accentMat);
     rankBar.position.y = 1.38;
     group.add(rankBar);
 
-    // Head + Tactical Helmet + Glowing Visor
     const headGroup = new THREE.Group();
     headGroup.position.y = 1.82;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), skinMat);
-    headGroup.add(head);
-
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), armorMat);
+    headGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), skinMat));
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), armorMat);
     helmet.position.y = 0.06;
     headGroup.add(helmet);
-
     const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.12), accentMat);
     visor.position.set(0, 0.04, 0.17);
     headGroup.add(visor);
     group.add(headGroup);
 
-    // Left Arm (simple pivot at shoulder)
     const leftArm = new THREE.Group();
     leftArm.position.set(-0.42, 1.52, 0);
     const lMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.68, 0.2), armorMat);
@@ -81,13 +340,11 @@
     leftArm.add(lMesh);
     group.add(leftArm);
 
-    // Articulated Right Arm (Upper + Lower elbow pivot for crisp Military Salute!)
     const rightUpper = new THREE.Group();
     rightUpper.position.set(0.42, 1.52, 0);
     const rUpperMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 0.2), armorMat);
     rUpperMesh.position.y = -0.16;
     rightUpper.add(rUpperMesh);
-
     const rightLower = new THREE.Group();
     rightLower.position.set(0, -0.34, 0);
     const rLowerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, 0.18), armorMat);
@@ -96,175 +353,16 @@
     const rHand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.14), skinMat);
     rHand.position.y = -0.34;
     rightLower.add(rHand);
-
     rightUpper.add(rightLower);
     group.add(rightUpper);
 
-    // 3D Tactical Rifle slung across the soldier's back/side
-    const rifle = new THREE.Group();
-    const gunMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.8, roughness: 0.25 });
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.95, 8), gunMat);
-    barrel.rotation.z = Math.PI / 2;
-    rifle.add(barrel);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.08), gunMat);
-    body.position.set(-0.08, -0.02, 0);
-    rifle.add(body);
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.2, 0.06), accentMat);
-    mag.position.set(0.02, -0.14, 0);
-    mag.rotation.z = 0.2;
-    rifle.add(mag);
-    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.2, 8), accentMat);
-    scope.rotation.z = Math.PI / 2;
-    scope.position.set(-0.05, 0.08, 0);
-    rifle.add(scope);
+    // Back-slung 3D Rifle on soldier
+    const rifle = createRifleMesh(accentColor);
     rifle.position.set(0, 1.25, -0.24);
     rifle.rotation.z = 0.65;
     group.add(rifle);
 
-    // 3D Tactical Workstation Desk + Glowing Hologram Monitor in front of each soldier
-    const desk = new THREE.Group();
-    const deskMat = new THREE.MeshStandardMaterial({ color: 0x182230, metalness: 0.55, roughness: 0.4 });
-    const top = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.08, 0.52), deskMat);
-    top.position.set(0, 0.86, 0.68);
-    desk.add(top);
-    [-0.48, 0.48].forEach(lx => {
-      const dLeg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.84, 0.44), darkMat);
-      dLeg.position.set(lx, 0.42, 0.68);
-      desk.add(dLeg);
-    });
-    const monitorStand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.08), darkMat);
-    monitorStand.position.set(0, 1.0, 0.8);
-    desk.add(monitorStand);
-    const monitor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 0.36, 0.04),
-      new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.45, roughness: 0.2 })
-    );
-    monitor.position.set(0, 1.2, 0.82);
-    desk.add(monitor);
-    const keyboard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.03, 0.16), darkMat);
-    keyboard.position.set(0, 0.91, 0.56);
-    desk.add(keyboard);
-    group.add(desk);
-
-    return {
-      group,
-      rightUpper,
-      rightLower,
-      leftArm,
-      head: headGroup,
-      ring,
-      accentColor,
-      state: 'idle', // idle | salute | working
-      saluteTimer: 0,
-      agent
-    };
-  }
-
-  function buildBaseEnvironment() {
-    // Ground / Parade Deck
-    const deck = new THREE.Mesh(
-      new THREE.CylinderGeometry(9.5, 10.2, 0.35, 48),
-      new THREE.MeshStandardMaterial({ color: 0x0f1722, roughness: 0.85, metalness: 0.2 })
-    );
-    deck.position.y = -0.18;
-    scene.add(deck);
-
-    // Tactical Grid
-    gridHelper = new THREE.GridHelper(18, 22, 0x22c55e, 0x1e293b);
-    gridHelper.position.y = 0.01;
-    scene.add(gridHelper);
-
-    // Supreme Commander HQ Podium (Back-Center elevated)
-    const podium = new THREE.Group();
-    podium.position.set(0, 0, -4.6);
-
-    const base = new THREE.Mesh(
-      new THREE.BoxGeometry(3.8, 0.45, 2.2),
-      new THREE.MeshStandardMaterial({ color: 0x1c2533, roughness: 0.5, metalness: 0.5 })
-    );
-    base.position.y = 0.22;
-    podium.add(base);
-
-    // Holographic Commander Portrait Frame
-    const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(2.5, 2.5, 0.14),
-      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.28, metalness: 0.7, roughness: 0.25 })
-    );
-    frame.position.set(0, 1.95, -0.3);
-    podium.add(frame);
-
-    commanderScreenMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.28, 2.28),
-      new THREE.MeshBasicMaterial({ color: 0x111827 })
-    );
-    commanderScreenMesh.position.set(0, 1.95, -0.22);
-    podium.add(commanderScreenMesh);
-    scene.add(podium);
-
-    // Rotating Radar Tower
-    const tower = new THREE.Group();
-    tower.position.set(7.2, 0, -5.8);
-    const mast = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.3, 3.8, 12),
-      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 })
-    );
-    mast.position.y = 1.9;
-    tower.add(mast);
-
-    radarDish = new THREE.Mesh(
-      new THREE.ConeGeometry(0.95, 0.55, 16, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 0.25, wireframe: true })
-    );
-    radarDish.position.y = 3.9;
-    radarDish.rotation.z = Math.PI / 3;
-    tower.add(radarDish);
-    scene.add(tower);
-
-    // 3D Armory Weapon Rack on the left perimeter
-    const armory = new THREE.Group();
-    armory.position.set(-7.2, 0, -5.2);
-    const rackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.35 });
-    const rackBack = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 0.14), rackMat);
-    rackBack.position.y = 1.1;
-    armory.add(rackBack);
-    const rackGunMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.85, roughness: 0.2 });
-    const rackGlowMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 0.6 });
-    for (let r = -0.9; r <= 0.9; r += 0.45) {
-      const gun = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.35, 0.12), rackGunMat);
-      gun.position.set(r, 1.05, 0.16);
-      armory.add(gun);
-      const sight = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.08), rackGlowMat);
-      sight.position.set(r, 1.45, 0.22);
-      armory.add(sight);
-    }
-    scene.add(armory);
-
-    // 4 Illuminated Tactical Sector Pads (HQ, Intel, DevOps, Comms)
-    const sectors = [
-      { x: 0, z: -1.6, color: 0xf59e0b },
-      { x: -5.2, z: 1.8, color: 0x06b6d4 },
-      { x: 0, z: 3.4, color: 0x22c55e },
-      { x: 5.2, z: 1.8, color: 0xa855f7 }
-    ];
-    sectors.forEach(s => {
-      const pad = new THREE.Mesh(
-        new THREE.RingGeometry(1.8, 2.05, 36),
-        new THREE.MeshBasicMaterial({ color: s.color, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
-      );
-      pad.rotation.x = -Math.PI / 2;
-      pad.position.set(s.x, 0.03, s.z);
-      scene.add(pad);
-    });
-
-    // Glowing data-packet orbs flying between HQ and sectors
-    for (let i = 0; i < 6; i++) {
-      const orb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11, 10, 10),
-        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x22c55e : 0xf59e0b })
-      );
-      scene.add(orb);
-      dataPulses.push({ mesh: orb, sectorIdx: i % 4, phase: i * 1.1 });
-    }
+    return { group, rightUpper, rightLower, leftArm, head: headGroup, ring, accentColor, state: 'working', saluteTimer: 0, agent };
   }
 
   function init() {
@@ -273,30 +371,33 @@
     initialized = true;
 
     labelsContainer = document.getElementById('army3dLabels');
-    const w = container.clientWidth || 800;
-    const h = container.clientHeight || 380;
+    const w = container.clientWidth || 960;
+    const h = container.clientHeight || 540;
 
     scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x070c12, 0.032);
+    scene.background = new THREE.Color(0x070c14);
+    scene.fog = new THREE.FogExp2(0x070c14, 0.012);
 
-    camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    camera = new THREE.PerspectiveCamera(48, w / h, 0.1, 160);
+    renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(w, h);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     container.insertBefore(renderer.domElement, container.firstChild);
 
-    // Lighting
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.75));
-    const dir = new THREE.DirectionalLight(0xffffff, 1.1);
-    dir.position.set(6, 12, 8);
-    scene.add(dir);
-    accentLight = new THREE.PointLight(0xf59e0b, 1.2, 18);
-    accentLight.position.set(0, 4.5, -3.5);
+    // Bright Crisp Multi-Directional Lighting
+    scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.95));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    keyLight.position.set(14, 24, 16);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+    rimLight.position.set(-16, 14, -14);
+    scene.add(rimLight);
+    accentLight = new THREE.PointLight(0xf59e0b, 1.5, 28);
+    accentLight.position.set(0, 7, -11);
     scene.add(accentLight);
 
     buildBaseEnvironment();
 
-    // Orbit Drag Controls
     renderer.domElement.addEventListener('pointerdown', e => { isDragging = true; autoOrbit = false; prevX = e.clientX; });
     window.addEventListener('pointerup', () => { isDragging = false; });
     window.addEventListener('pointermove', e => {
@@ -306,13 +407,13 @@
     });
     renderer.domElement.addEventListener('wheel', e => {
       e.preventDefault();
-      camRadius = Math.max(6.5, Math.min(18, camRadius + e.deltaY * 0.006));
+      camRadius = Math.max(12, Math.min(44, camRadius + e.deltaY * 0.015));
     }, { passive: false });
 
     window.addEventListener('resize', () => {
       if (!container || !renderer) return;
-      const nw = container.clientWidth || 800;
-      const nh = container.clientHeight || 380;
+      const nw = container.clientWidth || 960;
+      const nh = container.clientHeight || 540;
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
@@ -324,8 +425,7 @@
 
   function setCommanderAvatar(url) {
     if (!commanderScreenMesh || !url || typeof THREE === 'undefined') return;
-    const loader = new THREE.TextureLoader();
-    loader.load(url + '?t=' + Date.now(), tex => {
+    new THREE.TextureLoader().load(url + '?t=' + Date.now(), tex => {
       commanderScreenMesh.material = new THREE.MeshBasicMaterial({ map: tex });
       commanderScreenMesh.material.needsUpdate = true;
     });
@@ -337,7 +437,7 @@
     if (accentLight) accentLight.color.setHex(c);
     if (gridHelper && scene) {
       scene.remove(gridHelper);
-      gridHelper = new THREE.GridHelper(18, 22, c, 0x1e293b);
+      gridHelper = new THREE.GridHelper(40, 40, c, 0x1e293b);
       gridHelper.position.y = 0.01;
       scene.add(gridHelper);
     }
@@ -347,26 +447,17 @@
     if (!initialized) init();
     if (!scene) return;
 
-    // Clear old rigs
     soldierRigs.forEach(r => scene.remove(r.group));
     soldierRigs.clear();
     if (labelsContainer) labelsContainer.innerHTML = '';
 
-    // Multi-row formation scales cleanly for 20-50+ soldiers per hall
-    const perRow = 7;
     agents.forEach((a, i) => {
       const rig = createSoldierRig(a, i);
-      rig.state = a.status === 'working' ? 'working' : 'idle';
-      const row = Math.floor(i / perRow);
-      const col = i % perRow;
-      const rowCount = Math.min(perRow, agents.length - row * perRow);
-      const x = (col - (rowCount - 1) / 2) * 1.95;
-      const z = -0.8 + row * 2.1;
-      rig.group.position.set(x, 0, z);
-      rig.group.lookAt(0, 0, -4.6);
+      const slot = deskSlots[i % deskSlots.length] || { x: 0, z: 0 };
+      rig.group.position.set(slot.x, 0, slot.z + 0.68);
+      rig.group.rotation.y = Math.PI; // Facing desk monitors & Grand Commander HQ
       scene.add(rig.group);
 
-      // Floating HTML nameplate + salute bubble
       if (labelsContainer) {
         const el = document.createElement('div');
         el.className = 'soldier-label';
@@ -378,7 +469,6 @@
         rig.labelEl = el;
         rig.bubbleEl = document.getElementById('s-bubble-' + a.id);
       }
-
       soldierRigs.set(a.id, rig);
     });
   }
@@ -402,18 +492,18 @@
     const dt = clock.getDelta();
     const t = clock.getElapsedTime();
 
-    if (autoOrbit && !isDragging) camAngle += dt * 0.14;
+    if (autoOrbit && !isDragging) camAngle += dt * 0.1;
     camera.position.x = Math.sin(camAngle) * camRadius;
     camera.position.z = Math.cos(camAngle) * camRadius;
     camera.position.y = camHeight;
-    camera.lookAt(0, 1.3, -0.8);
+    camera.lookAt(0, 1.5, -2.5);
 
     if (radarDish) radarDish.rotation.y += dt * 1.6;
-    const targets = [[0, -1.6], [-5.2, 1.8], [0, 3.4], [5.2, 1.8]];
     dataPulses.forEach(p => {
-      const u = (Math.sin(t * 1.4 + p.phase) + 1) * 0.5;
-      const [tx, tz] = targets[p.sectorIdx];
-      p.mesh.position.set(tx * u, 0.7 + Math.sin(u * Math.PI) * 1.6, -4.6 + (tz + 4.6) * u);
+      const slot = deskSlots[p.slotIdx];
+      if (!slot) return;
+      const u = (Math.sin(t * 1.3 + p.phase) + 1) * 0.5;
+      p.mesh.position.set(slot.x * u, 1.4 + Math.sin(u * Math.PI) * 2.8, -12.0 + (slot.z + 12.0) * u);
     });
 
     const w = renderer.domElement.clientWidth;
@@ -422,7 +512,6 @@
     soldierRigs.forEach(rig => {
       if (rig.state === 'salute') {
         rig.saluteTimer -= dt;
-        // Crisp 3D Military Salute pose: raise right upper arm forward/out & bend elbow to helmet brow
         rig.rightUpper.rotation.x = THREE.MathUtils.lerp(rig.rightUpper.rotation.x, -2.35, 0.22);
         rig.rightUpper.rotation.z = THREE.MathUtils.lerp(rig.rightUpper.rotation.z, 0.45, 0.22);
         rig.rightLower.rotation.x = THREE.MathUtils.lerp(rig.rightLower.rotation.x, -1.15, 0.22);
@@ -433,30 +522,20 @@
           rig.state = 'working';
           if (rig.bubbleEl) rig.bubbleEl.classList.remove('show');
         }
-      } else if (rig.state === 'working') {
-        rig.rightUpper.rotation.x = THREE.MathUtils.lerp(rig.rightUpper.rotation.x, -0.65 + Math.sin(t * 6) * 0.15, 0.12);
-        rig.rightUpper.rotation.z = THREE.MathUtils.lerp(rig.rightUpper.rotation.z, 0, 0.12);
-        rig.rightLower.rotation.x = THREE.MathUtils.lerp(rig.rightLower.rotation.x, -0.6, 0.12);
-        rig.rightLower.rotation.z = THREE.MathUtils.lerp(rig.rightLower.rotation.z, 0, 0.12);
-        rig.leftArm.rotation.x = -0.65 + Math.cos(t * 6) * 0.15;
-        rig.ring.material.color.setHex(0x22c55e);
-        rig.ring.scale.setScalar(1.0 + Math.sin(t * 4) * 0.06);
       } else {
-        // Idle breathing stance
-        rig.rightUpper.rotation.x = THREE.MathUtils.lerp(rig.rightUpper.rotation.x, Math.sin(t * 2) * 0.04, 0.1);
-        rig.rightUpper.rotation.z = THREE.MathUtils.lerp(rig.rightUpper.rotation.z, 0, 0.1);
-        rig.rightLower.rotation.x = THREE.MathUtils.lerp(rig.rightLower.rotation.x, 0, 0.1);
-        rig.rightLower.rotation.z = THREE.MathUtils.lerp(rig.rightLower.rotation.z, 0, 0.1);
-        rig.leftArm.rotation.x = -Math.sin(t * 2) * 0.04;
+        rig.rightUpper.rotation.x = THREE.MathUtils.lerp(rig.rightUpper.rotation.x, -0.7 + Math.sin(t * 6) * 0.14, 0.12);
+        rig.rightUpper.rotation.z = THREE.MathUtils.lerp(rig.rightUpper.rotation.z, 0, 0.12);
+        rig.rightLower.rotation.x = THREE.MathUtils.lerp(rig.rightLower.rotation.x, -0.55, 0.12);
+        rig.rightLower.rotation.z = THREE.MathUtils.lerp(rig.rightLower.rotation.z, 0, 0.12);
+        rig.leftArm.rotation.x = -0.7 + Math.cos(t * 6) * 0.14;
         rig.ring.material.color.setHex(rig.accentColor);
         rig.ring.scale.setScalar(1.0);
       }
 
-      // Project 3D head position to 2D overlay label
       if (rig.labelEl) {
         const pos = new THREE.Vector3();
         rig.group.getWorldPosition(pos);
-        pos.y += 2.35;
+        pos.y += 2.4;
         pos.project(camera);
         const x = (pos.x * 0.5 + 0.5) * w;
         const y = (-pos.y * 0.5 + 0.5) * h;
