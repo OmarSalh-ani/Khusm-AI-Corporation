@@ -66,6 +66,16 @@ def build_application():
         async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE, agent=agent):
             if not update.message or not update.message.text:
                 return
+            # Optional Master Control Group & Supreme Commander User ID guard
+            allowed_group = os.getenv("TELEGRAM_CONTROL_GROUP_ID", "").strip()
+            commander_uid = os.getenv("COMMANDER_TELEGRAM_USER_ID", "").strip()
+            chat_id = str(update.effective_chat.id) if update.effective_chat else ""
+            user_id = str(update.effective_user.id) if update.effective_user else ""
+            if allowed_group and chat_id != allowed_group and update.effective_chat.type != "private":
+                return
+            if commander_uid and user_id != commander_uid:
+                return
+
             routed = route_message(update.message.text, agents)
             target = routed["agent"]
             if target and target["id"] == agent["id"]:
