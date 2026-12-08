@@ -15,8 +15,8 @@
   let deskSlots = []; // [{x, z, color, screenMeshes: []}]
   let breakSlots = []; // [{x, z}] inside the 3D Coffee Break Corner
   let labelsContainer = null;
-  let isDragging = false, prevX = 0, camAngle = 0.28, camRadius = 27.5, camHeight = 15.5;
-  let camTarget = new THREE.Vector3(0, 1.5, -2.5);
+  let isDragging = false, prevX = 0, camAngle = 0.28, camRadius = 21, camHeight = 11.5;
+  let camTarget = new THREE.Vector3(0, 2.0, -2.5);
   let desiredCam = null; // { angle, radius, height, target }
   let autoOrbit = true;
   let dataPulses = [];
@@ -482,8 +482,8 @@
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     container.insertBefore(renderer.domElement, container.firstChild);
 
-    scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.95));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 1.3));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
     keyLight.position.set(14, 24, 16);
     scene.add(keyLight);
     const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
@@ -531,7 +531,7 @@
       desiredCam = { angle: -1.1, radius: 14.0, height: 6.5, target: new THREE.Vector3(-17.5, 1.5, -3.5) };
     } else {
       autoOrbit = true;
-      desiredCam = { angle: 0.28, radius: 27.5, height: 15.5, target: new THREE.Vector3(0, 1.5, -2.5) };
+      desiredCam = { angle: 0.28, radius: 21, height: 11.5, target: new THREE.Vector3(0, 2.0, -2.5) };
     }
   }
 
@@ -712,7 +712,7 @@
         pos.y += 2.4;
         pos.project(camera);
         const x = (pos.x * 0.5 + 0.5) * w;
-        const y = (-pos.y * 0.5 + 0.5) * h;
+        const y = (-pos.y * 0.5 + 0.5) * h - ((rig.deskIdx || 0) % 3) * 30;
         rig.labelEl.style.transform = `translate(-50%, -100%) translate(${x}px, ${y}px)`;
         rig.labelEl.style.display = pos.z < 1 ? 'block' : 'none';
       }
