@@ -1,3 +1,13 @@
+---
+title: AI ARMY 3D
+emoji: 🪖
+colorFrom: green
+colorTo: yellow
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # 🪖 AI ARMY 3D — القاعدة العسكرية للذكاء الاصطناعي
 
 **One Supreme Commander, Multi-Hall 3D Military Base, Unified Memory & Single SQLite DB, Telegram Accounts & Bots Hub, and Direct Tool Login.**

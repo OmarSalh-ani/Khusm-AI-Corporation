@@ -1,7 +1,16 @@
-FROM python:3.12-slim
+FROM python:3.11-slim
+
+RUN useradd -m -u 1000 user
 WORKDIR /app
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY . .
-EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+COPY --chown=user:user . .
+RUN mkdir -p /app/static/uploads && chown -R user:user /app && chmod +x /app/start_hf.sh
+
+USER user
+ENV PORT=7860
+EXPOSE 7860
+
+CMD ["/app/start_hf.sh"]
