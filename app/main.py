@@ -100,21 +100,36 @@ async def _telegram_inprocess_poller():
                     if commander_uid and user_id != commander_uid:
                         continue
 
+                    # 100% Pure Telegram-Bot mode (ZERO external LLM API dependency!)
                     try:
-                        res = await orchestrator.run_turn(message=text, agent_id=agent_id, channel="telegram")
-                        reply = res.get("reply") or "🫡 تم استلام الأمر يا فندم!"
-                    except httpx.HTTPStatusError as exc:
-                        code = exc.response.status_code
-                        if code == 404:
-                            reply = "⚠️ اسم الموديل مش متاح عند المزود (404). راجع GEMINI_MODEL في Render."
-                        elif code in (401, 403):
-                            reply = "⚠️ مفتاح الـ API مش مقبول (401/403). راجع GEMINI_API_KEY في Render."
-                        elif code == 429:
-                            reply = "⚠️ تم الوصول للحد المجاني المؤقت (429). جرب بعد شوية."
+                        learned = memory.auto_learn_from_message(text, agent_id=agent_id, channel="telegram")
+                        recalled = memory.search_memory(text, agent_id=agent_id, limit=2)
+                        with db.connect() as conn:
+                            conn.execute(
+                                "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
+                                (agent_id, "telegram", "user", text),
+                            )
+                            if not text.startswith("/"):
+                                conn.execute(
+                                    "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
+                                    (text[:120], "Order from Telegram HQ", "working", agent_id),
+                                )
+                        bot_name = row["name"] if row else "Leader"
+                        if text.startswith("/start"):
+                            reply = f"🫡 أهلاً يا قائد! أنا [{bot_name}] متصل بغرفة القيادة والقاعدة الـ 3D ومستعد لتنفيذ الأوامر فوراً."
                         else:
-                            reply = f"⚠️ خطأ مؤقت من مزود الذكاء الاصطناعي (HTTP {code})."
+                            reply = f"🫡 تم استلام أمرك يا فندم بواسطة [{bot_name}] وتسجيله في لوحة العمليات لايف!"
+                            if learned:
+                                reply += "\n🧠 تم حفظ المعلومة في الميموري الموحد."
+                            elif recalled:
+                                reply += f"\n🧠 من الميموري: {recalled[0]['content'][:120]}"
+                        with db.connect() as conn:
+                            conn.execute(
+                                "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
+                                (agent_id, "telegram", "assistant", reply),
+                            )
                     except Exception:
-                        reply = "🫡 تم استلام أمرك وحفظه في غرفة القيادة (حدث خطأ مؤقت في الرد، جرب تاني)."
+                        reply = "🫡 تم استلام أمرك يا فندم في غرفة القيادة!"
 
                     await client.post(
                         f"https://api.telegram.org/bot{token}/sendMessage",
