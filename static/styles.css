@@ -126,7 +126,7 @@ body {
   margin-bottom: 16px;
 }
 .card h2 { margin: 0 0 12px; font-size: 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .kpi {
   background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
 }
@@ -275,4 +275,5 @@ th { color: var(--muted); font-size: 12px; }
   .brand, .sidebar-footer { display: none; }
   .nav-btn { width: auto; white-space: nowrap; }
   .kanban { grid-template-columns: repeat(2, 1fr); }
+  .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 }

@@ -664,6 +664,7 @@
 
     const w = renderer.domElement.clientWidth;
     const h = renderer.domElement.clientHeight;
+    const labelSpots = [];
 
     soldierRigs.forEach(rig => {
       if (rig.isLeader) {
@@ -712,10 +713,29 @@
         pos.y += 2.4;
         pos.project(camera);
         const x = (pos.x * 0.5 + 0.5) * w;
-        const y = (-pos.y * 0.5 + 0.5) * h - ((rig.deskIdx || 0) % 3) * 30;
-        rig.labelEl.style.transform = `translate(-50%, -100%) translate(${x}px, ${y}px)`;
-        rig.labelEl.style.display = pos.z < 1 ? 'block' : 'none';
+        const y = (-pos.y * 0.5 + 0.5) * h;
+        const bubbleShown = !!(rig.bubbleEl && rig.bubbleEl.classList.contains('show'));
+        labelSpots.push({ el: rig.labelEl, x, y, h: bubbleShown ? 62 : 34, visible: pos.z < 1 });
       }
+    });
+
+    // De-overlap soldier name labels: sort by screen x, then push any label
+    // that would collide with an already-placed one upward, so clusters of
+    // soldiers at adjacent desks no longer stack their name pills.
+    labelSpots.sort((a, b) => a.x - b.x);
+    const placedLabels = [];
+    labelSpots.forEach(s => {
+      if (!s.visible) { s.el.style.display = 'none'; return; }
+      let y = s.y;
+      for (let bumps = 0; bumps < 5; bumps++) {
+        const hit = placedLabels.find(p => Math.abs(p.x - s.x) < 130 && Math.abs(p.y - y) < Math.max(p.h, s.h));
+        if (!hit) break;
+        y = hit.y - Math.max(hit.h, s.h) - 6;
+      }
+      y = Math.max(y, 10);
+      placedLabels.push({ x: s.x, y, h: s.h });
+      s.el.style.transform = `translate(-50%, -100%) translate(${s.x}px, ${y}px)`;
+      s.el.style.display = 'block';
     });
 
     renderer.render(scene, camera);
