@@ -6,6 +6,9 @@
   <title>AI ARMY 3D — القاعدة العسكرية للذكاء الاصطناعي</title>
   <link rel="stylesheet" href="/static/styles.css">
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+  </script>
 </head>
 <body>
 <div class="app-shell">
@@ -73,6 +76,11 @@
           <div class="row" id="hallTabs" style="margin-bottom:12px"></div>
           <div class="army3d-stage" id="army3dStage">
             <div class="army3d-labels" id="army3dLabels"></div>
+          </div>
+          <div style="margin-top:12px">
+            <div class="muted" style="margin-bottom:6px">🎖️ Muse 3D Tactical HQ View <span id="hqStats"></span></div>
+            <div id="hq3d-container" style="width:100%;height:420px;border-radius:14px;overflow:hidden;border:1px solid rgba(34,197,94,0.35);background:#070c14"></div>
+            <div id="hq3d-fallback" style="display:none" class="muted"></div>
           </div>
         </div>
 
@@ -284,5 +292,6 @@
 <script src="/static/config.js?v=6"></script>
 <script src="/static/army3d.js?v=6"></script>
 <script src="/static/app.js?v=6"></script>
+<script type="module" src="/static/hq3d.js?v=1"></script>
 </body>
 </html>
