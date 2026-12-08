@@ -422,8 +422,7 @@ def create_tg_account(payload: TelegramAccountCreate):
         try:
             cur = conn.execute(
                 "INSERT INTO telegram_accounts (label, phone, username, encrypted_session, status) VALUES (?,?,?,?,?)",
-                (payload.label, payload.phone, payload.username, payload.encrypted_session,
-                 "CONNECTED" if payload.encrypted_session else "PENDING"),
+                (payload.label, payload.phone, payload.username, payload.encrypted_session, "ACTIVE"),
             )
             row = conn.execute("SELECT * FROM telegram_accounts WHERE id=?", (cur.lastrowid,)).fetchone()
         except Exception as e:
