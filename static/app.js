@@ -491,12 +491,57 @@ async function verifyConn(id) {
 }
 async function delConn(id) { await api(`/api/connections/${id}`, 'DELETE'); loadConnections(); }
 
+const DEMO_HALLS = [
+  { id: 1, name: 'HQ Command', name_ar: 'قاعة القيادة العليا', icon: '⭐', accent_color: '#f59e0b', soldier_count: 3 },
+  { id: 2, name: 'Intel & Research', name_ar: 'قاعة الاستخبارات والبحث', icon: '🛰️', accent_color: '#06b6d4', soldier_count: 3 },
+  { id: 3, name: 'Dev & Ops', name_ar: 'قاعة العمليات والتطوير', icon: '⚙️', accent_color: '#22c55e', soldier_count: 3 },
+  { id: 4, name: 'Comms & Telegram', name_ar: 'قاعة الاتصالات وتليجرام', icon: '📡', accent_color: '#a855f7', soldier_count: 3 }
+];
+
+const DEMO_SOLDIERS = [
+  { id: 1, name: 'Leader', rank: 'General', role: 'Field Commander', provider: 'openai', model: 'gpt-4o-mini', is_leader: true, hall_id: 1, status: 'working' },
+  { id: 2, name: 'Strategist', rank: 'Colonel', role: 'Mission Planner', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 1, status: 'working' },
+  { id: 3, name: 'Auditor', rank: 'Major', role: 'Cross-Model Verifier', provider: 'gemini', model: 'gemini-2.5', is_leader: false, hall_id: 1, status: 'working' },
+  { id: 4, name: 'Researcher', rank: 'Captain', role: 'OSINT & Intel', provider: 'gemini', model: 'gemini-2.0-flash', is_leader: false, hall_id: 2, status: 'working' },
+  { id: 5, name: 'Analyst', rank: 'Captain', role: 'Data & Market Intel', provider: 'deepseek', model: 'deepseek-chat', is_leader: false, hall_id: 2, status: 'working' },
+  { id: 6, name: 'Archivist', rank: 'Lieutenant', role: 'Unified Memory FTS5', provider: 'groq', model: 'llama-3.3-70b', is_leader: false, hall_id: 2, status: 'working' },
+  { id: 7, name: 'Architect', rank: 'Major', role: 'Backend & APIs', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 3, status: 'working' },
+  { id: 8, name: 'Builder', rank: 'Captain', role: 'Frontend 3D & UI', provider: 'openai', model: 'gpt-4o', is_leader: false, hall_id: 3, status: 'working' },
+  { id: 9, name: 'Sentinel', rank: 'Sergeant', role: 'Security & QA', provider: 'openrouter', model: 'auto', is_leader: false, hall_id: 3, status: 'working' },
+  { id: 10, name: 'Writer', rank: 'Captain', role: 'Comms & Copy', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 4, status: 'working' },
+  { id: 11, name: 'TelegramHub', rank: 'Lieutenant', role: 'Group Bot Coordinator', provider: 'groq', model: 'llama-3.3-70b', is_leader: false, hall_id: 4, status: 'working' },
+  { id: 12, name: 'Dispatcher', rank: 'Sergeant', role: 'Quota Relay Ops', provider: 'deepseek', model: 'deepseek-chat', is_leader: false, hall_id: 4, status: 'working' }
+];
+
+function bootLive3DShowcase() {
+  halls = DEMO_HALLS;
+  agents = DEMO_SOLDIERS;
+  document.getElementById('topLeader').textContent = '⭐ General Leader (3D Showcase)';
+  document.getElementById('topDbStats').textContent = '🪖 12 Soldiers · 4 Halls · LIVE 3D';
+  document.getElementById('officeSubtitle').textContent = '12 soldiers active across 4 divisions';
+  const tabs = document.getElementById('hallTabs');
+  if (tabs) {
+    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل القاعدة (12)</button>`;
+    tabs.innerHTML = allBtn + halls.map(h => `
+      <button class="btn ${String(activeHallId) === String(h.id) ? '' : 'ghost'}"
+              style="${String(activeHallId) === String(h.id) ? `background:${h.accent_color};color:#052e16` : ''}"
+              onclick="selectHall(${h.id})">${h.icon} ${h.name_ar} (${h.soldier_count})</button>
+    `).join('');
+  }
+  if (window.Army3D) {
+    const visible = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
+    window.Army3D.syncSoldiers(visible);
+    setTimeout(() => window.Army3D.triggerSalute(null, 'أمرك يا فندم! 🫡'), 1200);
+  }
+}
+
 async function loadAll() {
   try {
     await Promise.all([loadCommander(), loadProviders(), loadStats(), loadAgents(), loadMemory(), loadTasks(), loadApprovals(), loadLogs(), loadUsage(), loadTgHub(), loadConnections()]);
     await loadHalls();
   } catch (e) {
-    console.error(e);
+    console.warn('Backend offline — booting Live 3D Military Base Showcase:', e);
+    bootLive3DShowcase();
   }
 }
 

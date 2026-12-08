@@ -7,7 +7,9 @@
   let commanderScreenMesh = null;
   let soldierRigs = new Map(); // agentId -> { group, rightUpper, rightLower, leftArm, head, ring, state, saluteTimer, agent }
   let labelsContainer = null;
-  let isDragging = false, prevX = 0, camAngle = 0.0, camRadius = 11.5, camHeight = 5.4;
+  let isDragging = false, prevX = 0, camAngle = 0.25, camRadius = 14.5, camHeight = 7.2;
+  let autoOrbit = true;
+  let dataPulses = [];
   let initialized = false;
 
   const UNIFORM_COLORS = [0x2f4f3e, 0x2a3f54, 0x3b4d3b, 0x36454f, 0x4a5538, 0x2c3e50];
@@ -155,22 +157,49 @@
 
     // Rotating Radar Tower
     const tower = new THREE.Group();
-    tower.position.set(5.8, 0, -4.8);
+    tower.position.set(7.2, 0, -5.8);
     const mast = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.3, 3.2, 12),
+      new THREE.CylinderGeometry(0.18, 0.3, 3.8, 12),
       new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 })
     );
-    mast.position.y = 1.6;
+    mast.position.y = 1.9;
     tower.add(mast);
 
     radarDish = new THREE.Mesh(
-      new THREE.ConeGeometry(0.85, 0.5, 16, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 0.2, wireframe: true })
+      new THREE.ConeGeometry(0.95, 0.55, 16, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 0.25, wireframe: true })
     );
-    radarDish.position.y = 3.3;
+    radarDish.position.y = 3.9;
     radarDish.rotation.z = Math.PI / 3;
     tower.add(radarDish);
     scene.add(tower);
+
+    // 4 Illuminated Tactical Sector Pads (HQ, Intel, DevOps, Comms)
+    const sectors = [
+      { x: 0, z: -1.6, color: 0xf59e0b },
+      { x: -5.2, z: 1.8, color: 0x06b6d4 },
+      { x: 0, z: 3.4, color: 0x22c55e },
+      { x: 5.2, z: 1.8, color: 0xa855f7 }
+    ];
+    sectors.forEach(s => {
+      const pad = new THREE.Mesh(
+        new THREE.RingGeometry(1.8, 2.05, 36),
+        new THREE.MeshBasicMaterial({ color: s.color, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+      );
+      pad.rotation.x = -Math.PI / 2;
+      pad.position.set(s.x, 0.03, s.z);
+      scene.add(pad);
+    });
+
+    // Glowing data-packet orbs flying between HQ and sectors
+    for (let i = 0; i < 6; i++) {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 10, 10),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x22c55e : 0xf59e0b })
+      );
+      scene.add(orb);
+      dataPulses.push({ mesh: orb, sectorIdx: i % 4, phase: i * 1.1 });
+    }
   }
 
   function init() {
@@ -203,7 +232,7 @@
     buildBaseEnvironment();
 
     // Orbit Drag Controls
-    renderer.domElement.addEventListener('pointerdown', e => { isDragging = true; prevX = e.clientX; });
+    renderer.domElement.addEventListener('pointerdown', e => { isDragging = true; autoOrbit = false; prevX = e.clientX; });
     window.addEventListener('pointerup', () => { isDragging = false; });
     window.addEventListener('pointermove', e => {
       if (!isDragging) return;
@@ -262,6 +291,7 @@
     const perRow = 7;
     agents.forEach((a, i) => {
       const rig = createSoldierRig(a, i);
+      rig.state = a.status === 'working' ? 'working' : 'idle';
       const row = Math.floor(i / perRow);
       const col = i % perRow;
       const rowCount = Math.min(perRow, agents.length - row * perRow);
@@ -307,12 +337,19 @@
     const dt = clock.getDelta();
     const t = clock.getElapsedTime();
 
+    if (autoOrbit && !isDragging) camAngle += dt * 0.14;
     camera.position.x = Math.sin(camAngle) * camRadius;
     camera.position.z = Math.cos(camAngle) * camRadius;
     camera.position.y = camHeight;
-    camera.lookAt(0, 1.3, -1.2);
+    camera.lookAt(0, 1.3, -0.8);
 
-    if (radarDish) radarDish.rotation.y += dt * 1.4;
+    if (radarDish) radarDish.rotation.y += dt * 1.6;
+    const targets = [[0, -1.6], [-5.2, 1.8], [0, 3.4], [5.2, 1.8]];
+    dataPulses.forEach(p => {
+      const u = (Math.sin(t * 1.4 + p.phase) + 1) * 0.5;
+      const [tx, tz] = targets[p.sectorIdx];
+      p.mesh.position.set(tx * u, 0.7 + Math.sin(u * Math.PI) * 1.6, -4.6 + (tz + 4.6) * u);
+    });
 
     const w = renderer.domElement.clientWidth;
     const h = renderer.domElement.clientHeight;

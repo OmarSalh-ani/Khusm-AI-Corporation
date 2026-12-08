@@ -156,15 +156,17 @@ label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px;
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
 .muted { color: var(--muted); font-size: 12px; }
 
-/* 3D Military Base Stage */
+/* 3D Military Base Stage — Full-Scale Tactical Viewport */
 .army3d-stage {
   position: relative;
   width: 100%;
-  height: 390px;
-  border-radius: 14px;
+  height: 68vh;
+  min-height: 480px;
+  border-radius: 16px;
   overflow: hidden;
-  border: 1px solid rgba(34, 197, 94, 0.35);
-  background: radial-gradient(circle at 50% 25%, #12261f, #060a0e 75%);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  background: radial-gradient(circle at 50% 20%, #102a22, #05080d 78%);
+  box-shadow: 0 0 40px rgba(34, 197, 94, 0.14);
 }
 .army3d-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .soldier-label {
