@@ -469,4 +469,9 @@
   }
 
   window.Army3D = { init, syncSoldiers, triggerSalute, setCommanderAvatar, setHallTheme };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => init());
+  } else {
+    init();
+  }
 })();
