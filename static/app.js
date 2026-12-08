@@ -36,7 +36,8 @@ function esc(s) {
 }
 
 async function api(path, method = 'GET', body = null) {
-  const res = await fetch(path, {
+  const base = (window.API_BASE || '').replace(/\/$/, '');
+  const res = await fetch(base + path, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined
