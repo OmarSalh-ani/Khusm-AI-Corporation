@@ -14,7 +14,8 @@ OPENAI_COMPATIBLE = {
 }
 
 SUPPORTED_PROVIDERS = [
-    {"id": "openai", "name": "OpenAI", "kind": "openai-compatible", "default_model": "gpt-4o-mini"},
+    {"id": "telegram", "name": "Telegram Bot AI (الأساسي)", "kind": "telegram", "default_model": ""},
+    {"id": "openai", "name": "OpenAI (اختياري)", "kind": "openai-compatible", "default_model": "gpt-4o-mini"},
     {"id": "anthropic", "name": "Anthropic Claude", "kind": "anthropic", "default_model": "claude-sonnet-4-5"},
     {"id": "gemini", "name": "Google Gemini", "kind": "gemini", "default_model": "gemini-2.0-flash"},
     {"id": "deepseek", "name": "DeepSeek", "kind": "openai-compatible", "default_model": "deepseek-chat"},

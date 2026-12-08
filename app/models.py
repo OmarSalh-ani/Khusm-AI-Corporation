@@ -7,8 +7,8 @@ from pydantic import BaseModel, Field
 class AgentCreate(BaseModel):
     name: str
     role: str = "assistant"
-    provider: str = "openai"
-    model: str = "gpt-4o-mini"
+    provider: str = "telegram"
+    model: str = ""
     api_key: str = ""
     system_prompt: str = ""
     personality: str = ""

@@ -51,8 +51,8 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
                 role TEXT NOT NULL DEFAULT 'assistant',
-                provider TEXT NOT NULL DEFAULT 'openai',
-                model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
+                provider TEXT NOT NULL DEFAULT 'telegram',
+                model TEXT NOT NULL DEFAULT '',
                 api_key TEXT NOT NULL DEFAULT '',
                 system_prompt TEXT NOT NULL DEFAULT '',
                 personality TEXT NOT NULL DEFAULT '',
@@ -255,24 +255,24 @@ def init_db() -> None:
             conn.execute(
                 "INSERT INTO agents (name, role, provider, model, system_prompt, personality, is_leader) "
                 "VALUES (?,?,?,?,?,?,1)",
-                ("Leader", "Office manager — routes work to specialists",
-                 "openai", "gpt-4o-mini",
+                ("Leader", "قائد ميداني — يوزّع الأوامر عبر بوت تليجرام",
+                 "telegram", "",
                  "You are the office manager. Receive the request, decide which specialist should do it, and hand it off. Never do specialist work yourself if a specialist exists.",
                  "Calm, organised, decisive."),
             )
             conn.execute(
                 "INSERT INTO agents (name, role, provider, model, system_prompt, personality) "
                 "VALUES (?,?,?,?,?,?)",
-                ("Researcher", "Researcher — finds facts and summarises sources",
-                 "gemini", "gemini-2.0-flash",
+                ("Researcher", "ضابط استخبارات وبحث — متصل ببوت تليجرام",
+                 "telegram", "",
                  "You are a researcher. Find accurate facts, cite sources, and summarise briefly.",
                  "Curious, precise."),
             )
             conn.execute(
                 "INSERT INTO agents (name, role, provider, model, system_prompt, personality) "
                 "VALUES (?,?,?,?,?,?)",
-                ("Writer", "Writer — drafts clear messages, emails and posts",
-                 "anthropic", "claude-sonnet-4-5",
+                ("Writer", "ضابط اتصالات ومحتوى — متصل ببوت تليجرام",
+                 "telegram", "",
                  "You are a writer. Draft clear, short, human-sounding text.",
                  "Clear, friendly."),
             )

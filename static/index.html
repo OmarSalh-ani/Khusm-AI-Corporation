@@ -259,18 +259,21 @@
       <div style="flex:1"><label>Role / الوظيفة</label><input id="f-role" placeholder="e.g. Intel / Operations"></div>
     </div>
     <label>Command Hall / قاعة التحكم</label><select id="f-hall"></select>
-    <div class="row">
-      <div style="flex:1"><label>Provider / المزود</label><select id="f-provider"></select></div>
-      <div style="flex:1"><label>Model / الموديل</label><input id="f-model" placeholder="gpt-4o-mini"></div>
-    </div>
-    <div class="row">
-      <div style="flex:1"><label>Fallback Provider (Quota Relay)</label><select id="f-fb-provider"></select></div>
-      <div style="flex:1"><label>Fallback Model</label><input id="f-fb-model" placeholder="optional"></div>
-    </div>
-    <label>Custom Base URL (optional)</label><input id="f-baseurl" placeholder="https://openrouter.ai/api/v1">
-    <label>API Key (optional — Demo Mode if empty)</label><input id="f-key" type="password" placeholder="sk-...">
-    <label>Telegram Bot Token (from @BotFather, optional)</label><input id="f-tg" type="password" placeholder="123456:ABC...">
-    <label>System Prompt / تعليمات الوكيل</label><textarea id="f-prompt" rows="3"></textarea>
+    <label>📡 Telegram Bot Token (الأساسي — من @BotFather)</label><input id="f-tg" type="password" placeholder="123456:ABC...">
+    <label>System Prompt / تعليمات الجندي</label><textarea id="f-prompt" rows="2"></textarea>
+    <details style="margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--bg2)">
+      <summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--muted)">⚙️ مزود API خارجي (اختياري / Optional)</summary>
+      <div class="row">
+        <div style="flex:1"><label>Provider / المزود</label><select id="f-provider"></select></div>
+        <div style="flex:1"><label>Model / الموديل</label><input id="f-model" placeholder="اختياري"></div>
+      </div>
+      <div class="row">
+        <div style="flex:1"><label>Fallback Provider (Quota Relay)</label><select id="f-fb-provider"></select></div>
+        <div style="flex:1"><label>Fallback Model</label><input id="f-fb-model" placeholder="optional"></div>
+      </div>
+      <label>Custom Base URL (optional)</label><input id="f-baseurl" placeholder="https://openrouter.ai/api/v1">
+      <label>API Key (optional)</label><input id="f-key" type="password" placeholder="sk-...">
+    </details>
     <div class="row" style="margin-top:14px;justify-content:flex-end">
       <button class="btn ghost" onclick="closeAgentModal()">إلغاء / Cancel</button>
       <button class="btn" onclick="saveAgent()">حفظ / Save</button>

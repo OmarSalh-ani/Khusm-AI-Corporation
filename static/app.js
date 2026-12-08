@@ -176,7 +176,7 @@ async function loadAgents() {
         <div>
           <b>${esc(a.name)}</b> ${a.is_leader ? `<span class="chip" style="background:var(--amber);color:#451a03">${I18N[lang].leader}</span>` : ''}
           <div class="muted">${esc(a.role)}</div>
-          <div class="muted">${esc(a.provider)} / ${esc(a.model)} · Key: ${a.api_key_set ? '✅' : 'Demo'} · TG: ${a.telegram_bot_token_set ? '✅' : '—'}${a.fallback_provider ? ` · Relay: ${esc(a.fallback_provider)}` : ''}</div>
+          <div class="muted">📡 Telegram Bot: ${a.telegram_bot_token_set ? '✅ مربوط وشغال' : '⚪ غير مربوط'}${a.api_key_set ? ` · API: ${esc(a.provider)}/${esc(a.model)} ✅` : ''}</div>
         </div>
         <div class="row">
           ${a.is_leader ? '' : `<button class="btn amber" onclick="makeLeader(${a.id})">${I18N[lang].makeLeader}</button>`}
@@ -201,8 +201,8 @@ function openAgentModal(id = null) {
   document.getElementById('f-rank').value = a ? (a.rank || 'Captain') : 'Captain';
   document.getElementById('f-role').value = a ? a.role : '';
   if (document.getElementById('f-hall')) document.getElementById('f-hall').value = a && a.hall_id ? a.hall_id : (halls[0]?.id || '');
-  document.getElementById('f-provider').value = a ? a.provider : 'openai';
-  document.getElementById('f-model').value = a ? a.model : 'gpt-4o-mini';
+  document.getElementById('f-provider').value = a ? (a.provider || 'telegram') : 'telegram';
+  document.getElementById('f-model').value = a ? (a.model || '') : '';
   document.getElementById('f-fb-provider').value = a ? (a.fallback_provider || '') : '';
   document.getElementById('f-fb-model').value = a ? (a.fallback_model || '') : '';
   document.getElementById('f-baseurl').value = a ? (a.custom_base_url || '') : '';
@@ -223,8 +223,8 @@ async function saveAgent() {
     rank: document.getElementById('f-rank').value,
     hall_id: document.getElementById('f-hall')?.value ? Number(document.getElementById('f-hall').value) : null,
     role: document.getElementById('f-role').value.trim() || 'assistant',
-    provider: document.getElementById('f-provider').value,
-    model: document.getElementById('f-model').value.trim() || 'gpt-4o-mini',
+    provider: document.getElementById('f-provider').value || 'telegram',
+    model: document.getElementById('f-model').value.trim(),
     fallback_provider: document.getElementById('f-fb-provider').value,
     fallback_model: document.getElementById('f-fb-model').value.trim(),
     custom_base_url: document.getElementById('f-baseurl').value.trim(),
