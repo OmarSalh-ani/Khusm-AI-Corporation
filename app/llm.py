@@ -186,12 +186,34 @@ async def _send_via_telegram_bot(agent: dict, messages: list) -> dict:
 
 
 async def chat(agent: dict, messages: list, custom_base_url: str = "") -> dict:
-    """Call the agent's provider with Telegram-first dispatch and optional Quota Relay."""
+    """Call the agent's provider with auto-detection of Render Environment LLM keys."""
     provider = (agent.get("provider") or "telegram").lower()
-    model = agent.get("model") or "gpt-4o-mini"
-    api_key = agent.get("_api_key") or os.getenv(f"{provider.upper()}_API_KEY", "")
+    model = (agent.get("model") or "").strip()
+    api_key = agent.get("_api_key") or os.getenv(f"{provider.upper()}_API_KEY", "").strip()
     system = agent.get("system_prompt") or f"You are {agent.get('name','Agent')}, role: {agent.get('role','assistant')}."
     base_url = agent.get("custom_base_url") or custom_base_url
+
+    # Auto-detect any configured LLM key from Render Environment if agent has no key/provider set
+    if not api_key and provider in ("telegram", "", "openai", "gemini", "anthropic"):
+        for env_p, env_k, def_m in (
+            ("groq", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
+            ("gemini", "GEMINI_API_KEY", "gemini-2.0-flash"),
+            ("openrouter", "OPENROUTER_API_KEY", "openai/gpt-4o-mini"),
+            ("deepseek", "DEEPSEEK_API_KEY", "deepseek-chat"),
+            ("openai", "OPENAI_API_KEY", "gpt-4o-mini"),
+            ("anthropic", "ANTHROPIC_API_KEY", "claude-sonnet-4-5"),
+        ):
+            val = os.getenv(env_k, "").strip()
+            if val:
+                provider = env_p
+                api_key = val
+                if not model:
+                    model = def_m
+                break
+
+    if not model:
+        meta = next((p for p in SUPPORTED_PROVIDERS if p["id"] == provider), None)
+        model = (meta["default_model"] if meta and meta.get("default_model") else "gpt-4o-mini")
 
     if provider == "telegram" and not api_key:
         return await _send_via_telegram_bot(agent, messages)
