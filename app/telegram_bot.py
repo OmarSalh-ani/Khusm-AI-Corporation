@@ -126,24 +126,37 @@ def build_application():
 
 
 async def run_all_bots():
-    """Proper python-telegram-bot v20+ concurrent multi-bot polling lifecycle."""
-    apps = build_application()
-    if not apps:
-        return
-    for app in apps:
-        await app.initialize()
-        await app.start()
-        await app.updater.start_polling()
-    stop_event = asyncio.Event()
-    try:
-        await stop_event.wait()
-    except (KeyboardInterrupt, asyncio.CancelledError):
-        pass
-    finally:
-        for app in apps:
-            await app.updater.stop()
-            await app.stop()
-            await app.shutdown()
+    """Self-healing python-telegram-bot v20+ concurrent multi-bot polling lifecycle."""
+    # Brief delay on Render zero-downtime deploy so old container releases getUpdates lock
+    await asyncio.sleep(4)
+    while True:
+        apps = build_application()
+        if not apps:
+            print("Waiting 30s for Telegram bot tokens...")
+            await asyncio.sleep(30)
+            continue
+        try:
+            for app in apps:
+                await app.initialize()
+                await app.bot.delete_webhook(drop_pending_updates=True)
+                await app.start()
+                await app.updater.start_polling(drop_pending_updates=True)
+            print(f"Started {len(apps)} Telegram bot(s) successfully.")
+            stop_event = asyncio.Event()
+            await stop_event.wait()
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            break
+        except Exception as exc:
+            print(f"Telegram polling error ({exc}) — retrying in 8s...")
+            await asyncio.sleep(8)
+        finally:
+            for app in apps:
+                try:
+                    await app.updater.stop()
+                    await app.stop()
+                    await app.shutdown()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":
