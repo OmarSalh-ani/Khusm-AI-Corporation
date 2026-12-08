@@ -133,13 +133,68 @@ async def _invoke_provider(
         return {"content": choice.get("content", ""), "provider": provider, "model": model, "tokens": tokens}
 
 
+async def _send_via_telegram_bot(agent: dict, messages: list) -> dict:
+    """Dispatch the command directly to the Master Telegram Control Group via the agent's bot."""
+    token = agent.get("_telegram_bot_token") or agent.get("telegram_bot_token") or os.getenv("LEADER_TELEGRAM_TOKEN", "")
+    group_id = agent.get("_telegram_group_id") or os.getenv("TELEGRAM_CONTROL_GROUP_ID", "")
+    last = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+    name = agent.get("name", "Leader")
+
+    if not token or token == "***":
+        return {
+            "content": f"⚠️ الجندي ({name}) غير مربوط بتوكن بوت تليجرام بعد. أضف التوكن من تبويب (الجنود والرتب) أو Render Environment.",
+            "provider": "telegram",
+            "model": "bot-relay",
+            "tokens": 0,
+            "cost_usd": 0.0,
+            "failover_used": False,
+        }
+    if not group_id:
+        return {
+            "content": f"⚠️ لم يتم تحديد رقم جروب التحكم (TELEGRAM_CONTROL_GROUP_ID) لإرسال الأمر عبر بوت {name}.",
+            "provider": "telegram",
+            "model": "bot-relay",
+            "tokens": 0,
+            "cost_usd": 0.0,
+            "failover_used": False,
+        }
+
+    text = f"🎖️ أمر من القائد الأعلى إلى [{name}]:\n{last}"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": group_id, "text": text},
+        )
+        data = resp.json()
+        if data.get("ok"):
+            return {
+                "content": f"🫡 تم استلام الأمر وإرساله مباشرة إلى جروب تليجرام القيادة ({group_id}) عبر بوت [{name}] ✅",
+                "provider": "telegram",
+                "model": "bot-relay",
+                "tokens": 0,
+                "cost_usd": 0.0,
+                "failover_used": False,
+            }
+        return {
+            "content": f"❌ تليجرام رفض الإرسال ({data.get('description', resp.status_code)}). تأكد إن البوت Admin في الجروب.",
+            "provider": "telegram",
+            "model": "bot-relay",
+            "tokens": 0,
+            "cost_usd": 0.0,
+            "failover_used": False,
+        }
+
+
 async def chat(agent: dict, messages: list, custom_base_url: str = "") -> dict:
-    """Call the agent's provider with automatic Quota Relay failover if configured."""
-    provider = (agent.get("provider") or "openai").lower()
+    """Call the agent's provider with Telegram-first dispatch and optional Quota Relay."""
+    provider = (agent.get("provider") or "telegram").lower()
     model = agent.get("model") or "gpt-4o-mini"
     api_key = agent.get("_api_key") or os.getenv(f"{provider.upper()}_API_KEY", "")
     system = agent.get("system_prompt") or f"You are {agent.get('name','Agent')}, role: {agent.get('role','assistant')}."
     base_url = agent.get("custom_base_url") or custom_base_url
+
+    if provider == "telegram" and not api_key:
+        return await _send_via_telegram_bot(agent, messages)
 
     if not api_key and provider not in ("ollama", "vllm"):
         last = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")

@@ -19,6 +19,9 @@ def _load_agent(conn, agent_id: Optional[int]) -> Optional[dict]:
         return None
     d = dict(row)
     d["_api_key"] = row["api_key"]
+    d["_telegram_bot_token"] = row["telegram_bot_token"]
+    hs = conn.execute("SELECT default_group_id FROM hub_settings WHERE id = 1").fetchone()
+    d["_telegram_group_id"] = (hs["default_group_id"] if hs and hs["default_group_id"] else "") or os.getenv("TELEGRAM_CONTROL_GROUP_ID", "")
     return d
 
 
