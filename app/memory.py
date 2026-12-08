@@ -6,6 +6,41 @@ from typing import Optional
 
 from app import db
 
+BRAIN_DB_PATH = db.DB_PATH.parent / "brain.db"
+_BRAIN_TURSO_READY = False
+
+
+def _mem_connect():
+    """Use dedicated 2nd Turso DB (BRAIN_TURSO_DATABASE_URL) if configured, else main office.db."""
+    global _BRAIN_TURSO_READY
+    url = os.getenv("BRAIN_TURSO_DATABASE_URL", "").strip()
+    tok = os.getenv("BRAIN_TURSO_AUTH_TOKEN", "").strip()
+    if url and tok and getattr(db, "libsql", None) is not None:
+        conn = db.libsql.connect(str(BRAIN_DB_PATH), sync_url=url, auth_token=tok)
+        try:
+            conn.sync()
+        except Exception:
+            pass
+        if not _BRAIN_TURSO_READY:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS memory_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scope TEXT NOT NULL DEFAULT 'global',
+                    agent_id INTEGER,
+                    category TEXT NOT NULL DEFAULT 'general',
+                    content TEXT NOT NULL,
+                    tags TEXT NOT NULL DEFAULT '',
+                    importance INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                """
+            )
+            _BRAIN_TURSO_READY = True
+        return conn, True
+    return db.connect(), False
+
 try:
     import psycopg
     from psycopg.rows import dict_row
@@ -308,7 +343,7 @@ def auto_learn_from_message(text: str, agent_id: Optional[int] = None, channel: 
 
 def get_brain_summary() -> dict:
     """Return a structured summary of what the Unified Brain knows about the Commander & their work."""
-    backend = "neon_postgres" if _pg_url() else "sqlite_turso"
+    backend = "neon_postgres" if _pg_url() else ("turso_brain_db" if os.getenv("BRAIN_TURSO_DATABASE_URL", "").strip() else "sqlite_turso")
     if _pg_url():
         with _pg_connect() as conn:
             total = conn.execute("SELECT COUNT(*) AS c FROM memory_items").fetchone()["c"]
