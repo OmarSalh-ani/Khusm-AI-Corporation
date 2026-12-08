@@ -50,8 +50,79 @@ class _ConnectionCtx:
             object.__setattr__(self, name, value)
         else:
             setattr(self._conn, name, value)
+
+    def execute(self, *args, **kwargs):
+        return _Cursor(self._conn.execute(*args, **kwargs))
+
     def close(self):
         self._conn.close()
+
+
+class _Row:
+    """Minimal sqlite3.Row stand-in.
+
+    libsql rows do not provide ``.keys()``, so ``dict(row)`` fails on
+    them. This supports index access, name access, ``.keys()`` and
+    iteration, exactly like ``sqlite3.Row``.
+    """
+
+    def __init__(self, columns, values):
+        self._columns = list(columns)
+        self._values = tuple(values)
+
+    def keys(self):
+        return list(self._columns)
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            return self._values[self._columns.index(key)]
+        return self._values[key]
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self):
+        return len(self._values)
+
+
+class _Cursor:
+    """Wraps a DB-API cursor so fetched rows behave like sqlite3.Row."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    @property
+    def description(self):
+        return getattr(self._cursor, "description", None)
+
+    def _convert(self, row):
+        if row is None:
+            return None
+        desc = getattr(self._cursor, "description", None)
+        if not desc:
+            return row
+        columns = [d[0] for d in desc]
+        return _Row(columns, row)
+
+    def fetchone(self):
+        return self._convert(self._cursor.fetchone())
+
+    def fetchall(self):
+        return [self._convert(r) for r in self._cursor.fetchall()]
+
+    def fetchmany(self, size=None):
+        if size is None:
+            rows = self._cursor.fetchmany()
+        else:
+            rows = self._cursor.fetchmany(size)
+        return [self._convert(r) for r in rows]
+
+    def __iter__(self):
+        for row in self._cursor:
+            yield self._convert(row)
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
 
 
 def connect() -> sqlite3.Connection:
