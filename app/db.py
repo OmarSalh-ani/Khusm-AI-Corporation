@@ -75,7 +75,13 @@ def connect() -> sqlite3.Connection:
 def _ensure_column(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> None:
     cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if col not in cols:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+        try:
+                   conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+except Exception as e:
+# Turso/libsql may not report the column via PRAGMA even
+though it exists; a duplicate-column error is harmless.
+if "duplicate column" not in str(e).lower():
+raise
 
 
 def init_db() -> None:
@@ -293,7 +299,7 @@ def init_db() -> None:
                 END;
                 """
             )
-        except sqlite3.OperationalError:
+        except Exception:
             # SQLite built without FTS5; memory.py falls back to LIKE search.
             pass
 
