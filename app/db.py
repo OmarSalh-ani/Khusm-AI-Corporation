@@ -14,12 +14,26 @@ import sqlite3
 import threading
 from pathlib import Path
 
+try:
+    import libsql_experimental as libsql
+except ImportError:
+    libsql = None
+
 DB_PATH = Path(__file__).resolve().parent.parent / "office.db"
 
 _lock = threading.Lock()
 
 
 def connect() -> sqlite3.Connection:
+    turso_url = os.getenv("TURSO_DATABASE_URL", "").strip()
+    turso_token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
+    if turso_url and turso_token and libsql is not None:
+        conn = libsql.connect(str(DB_PATH), sync_url=turso_url, auth_token=turso_token)
+        try:
+            conn.sync()
+        except Exception:
+            pass
+        return conn
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
