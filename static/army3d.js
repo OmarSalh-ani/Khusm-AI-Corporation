@@ -100,6 +100,52 @@
     rightUpper.add(rightLower);
     group.add(rightUpper);
 
+    // 3D Tactical Rifle slung across the soldier's back/side
+    const rifle = new THREE.Group();
+    const gunMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.8, roughness: 0.25 });
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.95, 8), gunMat);
+    barrel.rotation.z = Math.PI / 2;
+    rifle.add(barrel);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.08), gunMat);
+    body.position.set(-0.08, -0.02, 0);
+    rifle.add(body);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.2, 0.06), accentMat);
+    mag.position.set(0.02, -0.14, 0);
+    mag.rotation.z = 0.2;
+    rifle.add(mag);
+    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.2, 8), accentMat);
+    scope.rotation.z = Math.PI / 2;
+    scope.position.set(-0.05, 0.08, 0);
+    rifle.add(scope);
+    rifle.position.set(0, 1.25, -0.24);
+    rifle.rotation.z = 0.65;
+    group.add(rifle);
+
+    // 3D Tactical Workstation Desk + Glowing Hologram Monitor in front of each soldier
+    const desk = new THREE.Group();
+    const deskMat = new THREE.MeshStandardMaterial({ color: 0x182230, metalness: 0.55, roughness: 0.4 });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.08, 0.52), deskMat);
+    top.position.set(0, 0.86, 0.68);
+    desk.add(top);
+    [-0.48, 0.48].forEach(lx => {
+      const dLeg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.84, 0.44), darkMat);
+      dLeg.position.set(lx, 0.42, 0.68);
+      desk.add(dLeg);
+    });
+    const monitorStand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.08), darkMat);
+    monitorStand.position.set(0, 1.0, 0.8);
+    desk.add(monitorStand);
+    const monitor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.36, 0.04),
+      new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.45, roughness: 0.2 })
+    );
+    monitor.position.set(0, 1.2, 0.82);
+    desk.add(monitor);
+    const keyboard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.03, 0.16), darkMat);
+    keyboard.position.set(0, 0.91, 0.56);
+    desk.add(keyboard);
+    group.add(desk);
+
     return {
       group,
       rightUpper,
@@ -173,6 +219,25 @@
     radarDish.rotation.z = Math.PI / 3;
     tower.add(radarDish);
     scene.add(tower);
+
+    // 3D Armory Weapon Rack on the left perimeter
+    const armory = new THREE.Group();
+    armory.position.set(-7.2, 0, -5.2);
+    const rackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.35 });
+    const rackBack = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 0.14), rackMat);
+    rackBack.position.y = 1.1;
+    armory.add(rackBack);
+    const rackGunMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.85, roughness: 0.2 });
+    const rackGlowMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 0.6 });
+    for (let r = -0.9; r <= 0.9; r += 0.45) {
+      const gun = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.35, 0.12), rackGunMat);
+      gun.position.set(r, 1.05, 0.16);
+      armory.add(gun);
+      const sight = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.08), rackGlowMat);
+      sight.position.set(r, 1.45, 0.22);
+      armory.add(sight);
+    }
+    scene.add(armory);
 
     // 4 Illuminated Tactical Sector Pads (HQ, Intel, DevOps, Comms)
     const sectors = [
