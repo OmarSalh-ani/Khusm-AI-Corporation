@@ -76,12 +76,12 @@ def _ensure_column(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> 
     cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if col not in cols:
         try:
-                   conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
-    except Exception as e:
-        # Turso/libsql may not report the column via PRAGMA even
-        though it exists; a duplicate-column error is harmless.
-        if "duplicate column" not in str(e).lower():
-            raise
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+        except Exception as e:
+            # Turso/libsql may not report the column via PRAGMA even
+            # though it exists; a duplicate-column error is harmless.
+            if "duplicate column" not in str(e).lower():
+                raise
 
 
 def init_db() -> None:
