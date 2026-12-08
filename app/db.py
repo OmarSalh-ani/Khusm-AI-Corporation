@@ -23,6 +23,36 @@ DB_PATH = Path(__file__).resolve().parent.parent / "office.db"
 
 _lock = threading.Lock()
 
+class _ConnectionCtx:
+    """Context-manager wrapper for DB connections.
+
+    ``sqlite3.Connection`` supports ``with conn:`` but the libsql
+    (Turso) connection does not, so ``with connect() as conn:`` crashed
+    at startup once TURSO_* env vars were set. Wrapping both kinds
+    keeps every call site working unchanged.
+    """
+    def __init__(self, conn):
+        self._conn = conn
+    def __enter__(self):
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is None:
+                self._conn.commit()
+            else:
+                self._conn.rollback()
+        except Exception:
+            pass
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+    def __setattr__(self, name, value):
+        if name == "_conn":
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._conn, name, value)
+    def close(self):
+        self._conn.close()
+
 
 def connect() -> sqlite3.Connection:
     turso_url = os.getenv("TURSO_DATABASE_URL", "").strip()
@@ -33,13 +63,13 @@ def connect() -> sqlite3.Connection:
             conn.sync()
         except Exception:
             pass
-        return conn
+        return _ConnectionCtx(conn)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    return _ConnectionCtx(conn)
 
 
 def _ensure_column(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> None:
@@ -271,12 +301,12 @@ def init_db() -> None:
         count = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
         if count == 0:
             conn.execute(
-                "INSERT INTO agents (name, role, provider, model, system_prompt, personality, is_leader) "
-                "VALUES (?,?,?,?,?,?,1)",
+                "INSERT INTO agents (name, role, provider, model, system_prompt, personality, is_leader, telegram_bot_token) "
+                "VALUES (?,?,?,?,?,?,1,?)",
                 ("Leader", "قائد ميداني — يوزّع الأوامر عبر بوت تليجرام",
                  "telegram", "",
                  "You are the office manager. Receive the request, decide which specialist should do it, and hand it off. Never do specialist work yourself if a specialist exists.",
-                 "Calm, organised, decisive."),
+                 "Calm, organised, decisive.", leader_tok),
             )
             conn.execute(
                 "INSERT INTO agents (name, role, provider, model, system_prompt, personality) "
