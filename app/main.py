@@ -182,6 +182,19 @@ def health():
     return {"status": "ok", "agents": agents, "leader": leader[0] if leader else None}
 
 
+@app.get("/api/env-check")
+def env_check():
+    """Safe boolean check of which env vars are set on Render (never exposes secret values)."""
+    keys = [
+        "LEADER_TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN", "COMMANDER_TELEGRAM_USER_ID",
+        "TELEGRAM_CONTROL_GROUP_ID", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN",
+        "BRAIN_TURSO_DATABASE_URL", "BRAIN2_TURSO_DATABASE_URL", "BRAIN_DATABASE_URL",
+        "GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY",
+    ]
+    return {k: bool(os.getenv(k, "").strip()) for k in keys}
+
+
 @app.get("/api/providers")
 def providers():
     return SUPPORTED_PROVIDERS
