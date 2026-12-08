@@ -207,6 +207,20 @@ def init_db() -> None:
             conn.execute("UPDATE agents SET hall_id = 4 WHERE hall_id IS NULL AND name = 'Writer'")
             conn.execute("UPDATE agents SET hall_id = 3 WHERE hall_id IS NULL")
 
+        # Auto-sync Telegram bot tokens from env vars (survives Render Free restarts)
+        env_tokens = [
+            ("LEADER_TELEGRAM_TOKEN", "is_leader = 1", ()),
+            ("RESEARCHER_TELEGRAM_TOKEN", "name = ?", ("Researcher",)),
+            ("WRITER_TELEGRAM_TOKEN", "name = ?", ("Writer",)),
+        ]
+        for env_key, where_sql, params in env_tokens:
+            tok = os.getenv(env_key, "").strip()
+            if tok:
+                conn.execute(
+                    f"UPDATE agents SET telegram_bot_token = ? WHERE {where_sql} AND telegram_bot_token = ''",
+                    (tok, *params),
+                )
+
         # FTS5 full-text index for Unified Memory
         try:
             conn.executescript(
