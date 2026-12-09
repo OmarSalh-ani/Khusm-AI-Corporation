@@ -201,6 +201,7 @@ def init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'waiting'
                     CHECK (status IN ('waiting','working','done','failed')),
                 assignee_agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+                result TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
             CREATE TABLE IF NOT EXISTS logs (
@@ -262,6 +263,8 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 bot_id INTEGER REFERENCES telegram_bots(id) ON DELETE CASCADE,
                 account_id INTEGER REFERENCES telegram_accounts(id) ON DELETE CASCADE,
+                agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+                bot_username TEXT NOT NULL DEFAULT '',
                 direction TEXT NOT NULL DEFAULT 'IN',
                 chat_id TEXT NOT NULL DEFAULT '',
                 sender_name TEXT NOT NULL DEFAULT '',
@@ -308,6 +311,9 @@ def init_db() -> None:
         _ensure_column(conn, "agents", "rank", "TEXT NOT NULL DEFAULT 'Captain'")
         _ensure_column(conn, "agents", "hall_id", "INTEGER REFERENCES halls(id) ON DELETE SET NULL")
         _ensure_column(conn, "logs", "session_id", "INTEGER REFERENCES sessions(id) ON DELETE SET NULL")
+        _ensure_column(conn, "tasks", "result", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "telegram_messages", "agent_id", "INTEGER REFERENCES agents(id) ON DELETE SET NULL")
+        _ensure_column(conn, "telegram_messages", "bot_username", "TEXT NOT NULL DEFAULT ''")
         conn.execute(
             "INSERT OR IGNORE INTO commander_profile (id, name, title, avatar_url) "
             "VALUES (1, 'القائد الأعلى', 'Supreme Commander', '')"
@@ -323,10 +329,6 @@ def init_db() -> None:
                     ("Comms & Growth", "قاعة الاتصالات والتسويق", "📡", "#a855f7", "Telegram Hub, Content & Outreach"),
                 ],
             )
-            conn.execute("UPDATE agents SET hall_id = 1 WHERE hall_id IS NULL AND is_leader = 1")
-            conn.execute("UPDATE agents SET hall_id = 2 WHERE hall_id IS NULL AND name = 'Researcher'")
-            conn.execute("UPDATE agents SET hall_id = 4 WHERE hall_id IS NULL AND name = 'Writer'")
-            conn.execute("UPDATE agents SET hall_id = 3 WHERE hall_id IS NULL")
 
         # Auto-sync Telegram bot tokens from env vars (survives Render Free restarts)
         leader_tok = (os.getenv("LEADER_TELEGRAM_TOKEN", "") or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
@@ -408,6 +410,15 @@ def init_db() -> None:
             conn.execute(
                 "INSERT INTO logs (channel, role, content) VALUES ('dashboard','system','Office created with a demo leader, two specialists, and Unified Memory. Add your own API keys to go live.')"
             )
+
+        # Assign halls AFTER agents exist (fresh seeds and existing DBs alike).
+        # Previously these UPDATEs ran inside the halls-seed block, before the
+        # agents-seed block above, so they never matched anything and every
+        # agent kept hall_id NULL.
+        conn.execute("UPDATE agents SET hall_id = 1 WHERE hall_id IS NULL AND is_leader = 1")
+        conn.execute("UPDATE agents SET hall_id = 2 WHERE hall_id IS NULL AND name = 'Researcher'")
+        conn.execute("UPDATE agents SET hall_id = 4 WHERE hall_id IS NULL AND name = 'Writer'")
+        conn.execute("UPDATE agents SET hall_id = 3 WHERE hall_id IS NULL")
 
 
 def row_to_dict(row):

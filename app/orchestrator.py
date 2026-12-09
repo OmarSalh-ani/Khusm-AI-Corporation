@@ -39,17 +39,24 @@ async def run_turn(
     channel: str = "dashboard",
     session_id: Optional[int] = None,
     verify: bool = False,
+    log_user: bool = True,
 ) -> dict:
-    """Execute one orchestrated turn with Unified Memory, Handoffs, and optional Peer Review."""
+    """Execute one orchestrated turn with Unified Memory, Handoffs, and optional Peer Review.
+
+    log_user=False skips the user-message log row — used by the Telegram
+    poller, which already logged the commander's message before starting
+    the background turn.
+    """
     with db.connect() as conn:
         agent = _load_agent(conn, agent_id)
         if not agent:
             raise ValueError("No agent / leader found")
         specialists = _specialist_roster(conn, agent["id"])
-        conn.execute(
-            "INSERT INTO logs (agent_id, session_id, channel, role, content) VALUES (?,?,?,?,?)",
-            (agent["id"], session_id, channel, "user", message),
-        )
+        if log_user:
+            conn.execute(
+                "INSERT INTO logs (agent_id, session_id, channel, role, content) VALUES (?,?,?,?,?)",
+                (agent["id"], session_id, channel, "user", message),
+            )
 
     # 1. Auto-learn commander preferences/work context + inject Unified Memory
     try:

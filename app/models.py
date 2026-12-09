@@ -99,6 +99,19 @@ class TaskStatus(BaseModel):
     status: str = Field(pattern="^(waiting|working|done|failed)$")
 
 
+class TaskUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    status: Optional[str] = Field(default=None, pattern="^(waiting|working|done|failed)$")
+    assignee_agent_id: Optional[int] = None
+    result: Optional[str] = None
+
+
+class TelegramSendRequest(BaseModel):
+    agent_id: int
+    text: str
+
+
 class LogCreate(BaseModel):
     agent_id: Optional[int] = None
     session_id: Optional[int] = None

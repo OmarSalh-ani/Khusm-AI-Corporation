@@ -5,7 +5,12 @@
   1) BOT_TOKENS env var (comma or newline separated; #1 = Leader, #2..N = Specialists)
   2) LEADER_TELEGRAM_TOKEN / TELEGRAM_BOT_TOKEN env vars
   3) agents.telegram_bot_token rows in office.db / Turso
-- 100% Telegram-first workflow (ZERO external LLM API required!).
+- One bot -> exactly one agent: env tokens are persisted onto agent rows
+  at discovery (new Soldier-N rows are minted when needed), so identity
+  survives restarts and BOT_TOKENS reordering.
+- Commander orders get an instant canned ack, then run through the
+  orchestrator in the background; the result is posted back to the group
+  and the task is marked done/failed.
 - Exposes live status via get_bots_status() for /api/bots/status and /api/health.
 """
 import asyncio
@@ -37,8 +42,35 @@ def _parse_env_tokens() -> List[str]:
     return tokens
 
 
+def _next_soldier_name(conn, taken: set) -> str:
+    """Next free Soldier-N name (N starts at 4: Leader/Researcher/Writer are 1-3)."""
+    nums = []
+    for (name,) in conn.execute("SELECT name FROM agents").fetchall():
+        m = re.match(r"^Soldier-(\d+)$", (name or "").strip())
+        if m:
+            nums.append(int(m.group(1)))
+    n = max(nums) + 1 if nums else 4
+    while f"Soldier-{n}" in taken:
+        n += 1
+    return f"Soldier-{n}"
+
+
 def _discover_bots() -> List[dict]:
-    """Collect all unique (token, agent_id, agent_name, is_leader) entries."""
+    """Collect all unique (token, agent_id, agent_name, is_leader) entries.
+
+    One bot -> exactly one agent, persisted on the agent row so identity
+    survives restarts and BOT_TOKENS reordering:
+      1. Tokens already stored on agents in the DB (one bot per agent).
+      2. Remaining env tokens map positionally to agent rows by env index:
+         env token #i targets rows[i-1] (the first env token is the
+         Leader's stored token and is skipped by dedup, so the cursor
+         starts at the Leader row). If the target row already holds a
+         different stored token (the old duplicate-Leader case), a new
+         Soldier-N agent row is created for the token instead. If no
+         target row exists, a new Soldier-N row is created.
+         The token is then stored on the chosen agent row, so the next
+         startup picks it up in step 1 and the mapping can never drift.
+    """
     bots: List[dict] = []
     seen = set()
 
@@ -58,24 +90,153 @@ def _discover_bots() -> List[dict]:
                 "agent_name": r["name"],
                 "is_leader": bool(r["is_leader"]),
             })
+    # Agent ids that already hold a token (stored before, or claimed below).
+    # The rows snapshot is stale once step 2 starts writing, so this set —
+    # not the snapshot — decides whether a target row is still free.
+    claimed = {b["agent_id"] for b in bots}
 
-    # 2. Extra tokens from BOT_TOKENS / env vars mapped to remaining agents
+    # 2. Env tokens: persist each one onto exactly one agent row.
     env_tokens = _parse_env_tokens()
-    agent_idx = 0
+    created_names = set()
     for idx, tok in enumerate(env_tokens):
         if tok in seen:
             continue
         seen.add(tok)
-        matched = rows[agent_idx] if agent_idx < len(rows) else None
-        agent_idx += 1
+        if 1 <= idx <= len(rows):
+            target = rows[idx - 1]
+        elif idx == 0 and rows:
+            target = rows[0]
+        else:
+            target = None
+        target_tok = (target["telegram_bot_token"] or "").strip() if target else ""
+        if target is not None and not target_tok and target["id"] not in claimed:
+            # Target agent has no token yet: store this one on it.
+            agent_id, agent_name, is_leader = target["id"], target["name"], bool(target["is_leader"])
+            with db.connect() as conn:
+                conn.execute("UPDATE agents SET telegram_bot_token = ? WHERE id = ?", (tok, agent_id))
+            claimed.add(agent_id)
+        else:
+            # Target already holds a different token (duplicate-Leader case)
+            # or there is no target row: mint a new agent row for this bot.
+            with db.connect() as conn:
+                if idx == 0 and not rows:
+                    name, is_leader = "Leader", True
+                    role = "قائد ميداني — يوزّع الأوامر عبر بوت تليجرام"
+                    rank = "Captain"
+                    hall_row = conn.execute("SELECT id FROM halls WHERE name = 'HQ Command'").fetchone()
+                else:
+                    name = _next_soldier_name(conn, created_names)
+                    created_names.add(name)
+                    is_leader = False
+                    role = "جندي ميداني — بوت تليجرام"
+                    rank = "Sergeant"
+                    hall_row = conn.execute("SELECT id FROM halls WHERE name = 'Dev & Ops'").fetchone()
+                cur = conn.execute(
+                    "INSERT INTO agents (name, role, provider, telegram_bot_token, rank, hall_id, is_leader) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (name, role, "telegram", tok, rank,
+                     hall_row["id"] if hall_row else None, 1 if is_leader else 0),
+                )
+                agent_id = cur.lastrowid
+            agent_name = name
         bots.append({
             "token": tok,
-            "agent_id": matched["id"] if matched else None,
-            "agent_name": matched["name"] if matched else (f"Leader" if idx == 0 else f"Soldier-{idx+1}"),
-            "is_leader": bool(matched["is_leader"]) if matched else (idx == 0),
+            "agent_id": agent_id,
+            "agent_name": agent_name,
+            "is_leader": is_leader,
         })
 
     return bots
+
+
+async def send_via_bot(token: str, chat_id: str, text: str, reply_to_message_id=None) -> dict:
+    """Send one message via a bot token. Returns Telegram's JSON response."""
+    payload = {"chat_id": chat_id, "text": (text or "")[:4000]}
+    if reply_to_message_id:
+        payload["reply_to_message_id"] = reply_to_message_id
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        r = await client.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload)
+        try:
+            return r.json()
+        except Exception:
+            return {"ok": False, "description": f"HTTP {r.status_code}"}
+
+
+def insert_group_message(conn, *, agent_id=None, bot_username="", direction="OUT",
+                         chat_id="", sender_name="", text=""):
+    """Record one group-traffic row in telegram_messages (feed for the Hub view)."""
+    conn.execute(
+        "INSERT INTO telegram_messages (agent_id, bot_username, direction, chat_id, sender_name, text) "
+        "VALUES (?,?,?,?,?,?)",
+        (agent_id, bot_username or "", direction, chat_id or "", sender_name or "", text or ""),
+    )
+
+
+_BG_TASKS = set()
+
+
+def _track(coro):
+    task = asyncio.create_task(coro)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+    return task
+
+
+def _clean_result_text(res: dict) -> str:
+    """Strip internal HANDOFF / REMEMBER directives from an orchestrator reply
+    before posting it to the group; keep handoff summaries instead."""
+    from app import orchestrator
+    text = (res.get("reply") or "").strip()
+    text = orchestrator.HANDOFF_RE.sub("", text)
+    text = orchestrator.REMEMBER_RE.sub("", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    handoffs = res.get("handoffs") or []
+    if not text and handoffs:
+        text = "\n".join(
+            [f"✅ تم تنفيذ الأمر عبر {h['agent']}:" for h in handoffs]
+            + [h["reply"][:500] for h in handoffs]
+        )
+    elif handoffs:
+        text += "\n" + "\n".join(f"↪️ [{h['agent']}]: {h['reply'][:300]}" for h in handoffs)
+    return text
+
+
+async def _run_task_execution(task_id: int, agent_id, text: str, token: str,
+                              chat_id: str, reply_to_message_id=None, bot_username: str = ""):
+    """Run one task through the orchestrator, post the result to the group,
+    and mark the task done/failed. Never raises — failures are recorded."""
+    from app import orchestrator
+    try:
+        res = await orchestrator.run_turn(text, agent_id=agent_id, channel="telegram", log_user=False)
+        reply = _clean_result_text(res)[:4000] or "✅ تم تنفيذ الأمر."
+        sent = await send_via_bot(token, chat_id, reply, reply_to_message_id)
+        with db.connect() as conn:
+            conn.execute("UPDATE tasks SET status='done', result=? WHERE id=?", (reply, task_id))
+            if sent.get("ok"):
+                insert_group_message(conn, agent_id=agent_id, bot_username=bot_username,
+                                     direction="OUT", chat_id=chat_id,
+                                     sender_name=f"@{bot_username}" if bot_username else "",
+                                     text=reply)
+    except Exception as exc:
+        err = str(exc)[:500]
+        try:
+            await send_via_bot(token, chat_id, f"❌ تعذّر تنفيذ الأمر: {err}"[:1000])
+        except Exception:
+            pass
+        with db.connect() as conn:
+            conn.execute("UPDATE tasks SET status='failed', result=? WHERE id=?", (err, task_id))
+            conn.execute(
+                "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
+                (agent_id, "telegram", "assistant", f"❌ تعذّر تنفيذ الأمر: {err}"),
+            )
+
+
+def schedule_task_execution(task_id: int, agent_id, text: str, token: str,
+                            chat_id: str, reply_to_message_id=None, bot_username: str = ""):
+    """Fire-and-forget wrapper for _run_task_execution (used by the poller
+    and by POST /api/tasks/{id}/dispatch)."""
+    return _track(_run_task_execution(task_id, agent_id, text, token, chat_id,
+                                      reply_to_message_id, bot_username))
 
 
 async def _poll_single_bot(bot_cfg: dict):
@@ -107,6 +268,17 @@ async def _poll_single_bot(bot_cfg: dict):
                         status["username"] = me["result"].get("username", "")
                         status["running"] = True
                         status["error"] = ""
+                        # Backfill the @username onto the agent row (once).
+                        if bot_cfg.get("agent_id") and status["username"]:
+                            try:
+                                with db.connect() as conn:
+                                    conn.execute(
+                                        "UPDATE agents SET telegram_username = ? WHERE id = ? "
+                                        "AND (telegram_username IS NULL OR telegram_username = '')",
+                                        (status["username"], bot_cfg["agent_id"]),
+                                    )
+                            except Exception:
+                                pass
                     else:
                         status["running"] = False
                         status["error"] = me.get("description", "getMe failed")
@@ -186,20 +358,27 @@ async def _poll_single_bot(bot_cfg: dict):
 
                     # Execute 100% Telegram-first workflow (save memory + live 3D task + instant reply)
                     aid = bot_cfg["agent_id"]
+                    task_id = None
                     try:
                         learned = memory.auto_learn_from_message(text, agent_id=aid, channel="telegram")
                         recalled = memory.search_memory(text, agent_id=aid, limit=2)
                         matched_skills = skills_engine.match_skills(text, limit=2)
+                        sender_name = ((msg.get("from") or {}).get("username")
+                                       or (msg.get("from") or {}).get("first_name") or "")
                         with db.connect() as conn:
                             conn.execute(
                                 "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
                                 (aid, "telegram", "user", text),
                             )
+                            insert_group_message(conn, agent_id=aid, bot_username=status["username"],
+                                                 direction="IN", chat_id=chat_id,
+                                                 sender_name=sender_name, text=text)
                             if not text.startswith("/"):
-                                conn.execute(
+                                cur = conn.execute(
                                     "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
                                     (text[:120], f"Order via @{status['username']}", "working", aid),
                                 )
+                                task_id = cur.lastrowid
                         if text.startswith("/start"):
                             role_label = "الريس (قائد القاعدة ⭐)" if bot_cfg["is_leader"] else "جندي متخصص 🪖"
                             reply = f"🫡 أهلاً يا قائد! أنا @{status['username']} — {bot_cfg['agent_name']} ({role_label}) وجاهز للأوامر."
@@ -217,6 +396,10 @@ async def _poll_single_bot(bot_cfg: dict):
                                 "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
                                 (aid, "telegram", "assistant", reply),
                             )
+                            insert_group_message(conn, agent_id=aid, bot_username=status["username"],
+                                                 direction="OUT", chat_id=chat_id,
+                                                 sender_name=f"@{status['username']}" if status["username"] else bot_cfg["agent_name"],
+                                                 text=reply)
                     except Exception:
                         reply = f"🫡 [{bot_cfg['agent_name']}] تم استلام أمرك يا فندم!"
 
@@ -224,6 +407,13 @@ async def _poll_single_bot(bot_cfg: dict):
                         f"https://api.telegram.org/bot{token}/sendMessage",
                         json={"chat_id": chat_id, "text": reply[:4000], "reply_to_message_id": msg.get("message_id")},
                     )
+
+                    # Execute the order in the background: LLM turn, result
+                    # posted back to the group, task marked done/failed.
+                    if task_id is not None:
+                        schedule_task_execution(task_id, aid, text, token, chat_id,
+                                                reply_to_message_id=msg.get("message_id"),
+                                                bot_username=status["username"])
         except asyncio.CancelledError:
             status["running"] = False
             break
@@ -254,6 +444,7 @@ def get_bots_status() -> List[dict]:
         age = int(now - s["last_poll_ts"]) if s["last_poll_ts"] > 0 else -1
         out.append({
             "username": s["username"],
+            "agent_id": s["agent_id"],
             "agent_name": s["agent_name"],
             "is_leader": s["is_leader"],
             "running": s["running"],

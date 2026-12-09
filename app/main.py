@@ -38,9 +38,10 @@ from app.models import (
     MemoryCreate,
     MemoryUpdate,
     TaskCreate,
-    TaskStatus,
+    TaskUpdate,
     TelegramAccountCreate,
     TelegramBotCreate,
+    TelegramSendRequest,
     ToolConnectionCreate,
 )
 
@@ -250,11 +251,39 @@ def db_export():
 
 
 # ---- Agents ----
+def _apply_live_status(rows):
+    """Derive each agent's live status from open tasks: 'working' while the
+    agent has any working task, else 'idle'. The stored agents.status column
+    is never maintained by any code path, so it is computed on read."""
+    with db.connect() as conn:
+        working = {
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT assignee_agent_id FROM tasks "
+                "WHERE status='working' AND assignee_agent_id IS NOT NULL"
+            ).fetchall()
+        }
+    out = []
+    for r in rows:
+        d = db.row_to_dict(r)
+        d["status"] = "working" if d["id"] in working else "idle"
+        out.append(d)
+    return out
+
+
+def _control_group_id() -> str:
+    """Control group id: Hub setting first, then env var."""
+    with db.connect() as conn:
+        hs = conn.execute("SELECT default_group_id FROM hub_settings WHERE id = 1").fetchone()
+    gid = (hs["default_group_id"] if hs and hs["default_group_id"] else "").strip()
+    return gid or os.getenv("TELEGRAM_CONTROL_GROUP_ID", "").strip()
+
+
 @app.get("/api/agents")
 def list_agents():
     with db.connect() as conn:
         rows = conn.execute("SELECT * FROM agents ORDER BY is_leader DESC, id").fetchall()
-    return [db.row_to_dict(r) for r in rows]
+    return _apply_live_status(rows)
 
 
 @app.post("/api/agents", status_code=201)
@@ -295,7 +324,7 @@ def get_agent(agent_id: int):
         row = conn.execute("SELECT * FROM agents WHERE id=?", (agent_id,)).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Agent not found")
-    return db.row_to_dict(row)
+    return _apply_live_status([row])[0]
 
 
 @app.put("/api/agents/{agent_id}")
@@ -452,16 +481,83 @@ def create_task(payload: TaskCreate):
 
 
 @app.patch("/api/tasks/{task_id}")
-def update_task(task_id: int, payload: TaskStatus):
+def update_task(task_id: int, payload: TaskUpdate):
+    fields = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if not fields:
+        raise HTTPException(status_code=400, detail="Nothing to update")
     with db.connect() as conn:
         if not conn.execute("SELECT id FROM tasks WHERE id=?", (task_id,)).fetchone():
             raise HTTPException(status_code=404, detail="Task not found")
-        conn.execute("UPDATE tasks SET status=? WHERE id=?", (payload.status, task_id))
+        if fields.get("assignee_agent_id") is not None and not conn.execute(
+            "SELECT id FROM agents WHERE id=?", (fields["assignee_agent_id"],)
+        ).fetchone():
+            raise HTTPException(status_code=400, detail="Assignee agent not found")
+        sets = ", ".join(f"{k}=?" for k in fields)
+        conn.execute(f"UPDATE tasks SET {sets} WHERE id=?", (*fields.values(), task_id))
         row = conn.execute(
             "SELECT t.*, a.name AS assignee_name FROM tasks t "
             "LEFT JOIN agents a ON a.id = t.assignee_agent_id WHERE t.id=?",
             (task_id,),
         ).fetchone()
+    return dict(row)
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_task(task_id: int):
+    with db.connect() as conn:
+        if not conn.execute("SELECT id FROM tasks WHERE id=?", (task_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Task not found")
+        conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+    return {"deleted": task_id}
+
+
+@app.post("/api/tasks/{task_id}/dispatch")
+async def dispatch_task(task_id: int):
+    """Send a task to the Telegram control group via the assignee's bot, then
+    execute it in the background (orchestrator) — the result is posted back
+    to the group and the task is marked done/failed with the result stored."""
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT t.*, a.name AS assignee_name, a.telegram_bot_token, a.telegram_username "
+            "FROM tasks t LEFT JOIN agents a ON a.id = t.assignee_agent_id WHERE t.id=?",
+            (task_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if not row["assignee_agent_id"]:
+        raise HTTPException(status_code=400, detail="Task has no assignee — assign a soldier first")
+    token = (row["telegram_bot_token"] or "").strip()
+    if not token or token == "***":
+        raise HTTPException(status_code=400, detail=f"Assignee {row['assignee_name']} has no Telegram bot token")
+    group_id = _control_group_id()
+    if not group_id:
+        raise HTTPException(status_code=400, detail="Control group id is not configured (TELEGRAM_CONTROL_GROUP_ID)")
+    text = f"🎖️ مهمة جديدة لـ [{row['assignee_name']}]:\n{row['title']}"
+    if (row["description"] or "").strip():
+        text += f"\n{row['description']}"
+    sent = await multi_bot.send_via_bot(token, group_id, text)
+    if not sent.get("ok"):
+        raise HTTPException(status_code=502, detail=f"Telegram refused to send: {sent.get('description', 'unknown error')}")
+    bot_username = row["telegram_username"] or ""
+    with db.connect() as conn:
+        conn.execute("UPDATE tasks SET status='working' WHERE id=?", (task_id,))
+        conn.execute(
+            "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
+            (row["assignee_agent_id"], "telegram", "assistant", text),
+        )
+        multi_bot.insert_group_message(conn, agent_id=row["assignee_agent_id"],
+                                       bot_username=bot_username,
+                                       direction="OUT", chat_id=group_id,
+                                       sender_name="Dashboard", text=text)
+        row = conn.execute(
+            "SELECT t.*, a.name AS assignee_name FROM tasks t "
+            "LEFT JOIN agents a ON a.id = t.assignee_agent_id WHERE t.id=?",
+            (task_id,),
+        ).fetchone()
+    exec_text = row["title"] + (f"\n{row['description']}" if (row["description"] or "").strip() else "")
+    multi_bot.schedule_task_execution(task_id, row["assignee_agent_id"], exec_text,
+                                      token, group_id,
+                                      bot_username=bot_username)
     return dict(row)
 
 
@@ -679,6 +775,51 @@ def get_hub_settings():
     with db.connect() as conn:
         row = conn.execute("SELECT * FROM hub_settings WHERE id=1").fetchone()
     return db.row_to_dict(row) if row else {}
+
+
+@app.get("/api/telegram-hub/messages")
+def list_group_messages(limit: int = 50):
+    """Group feed: newest-first telegram_messages, returned oldest-first
+    (like /api/logs) so the UI renders them in conversation order."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT m.*, a.name AS agent_name FROM telegram_messages m "
+            "LEFT JOIN agents a ON a.id = m.agent_id ORDER BY m.id DESC LIMIT ?",
+            (max(1, min(limit, 200)),),
+        ).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+@app.post("/api/telegram-hub/send")
+async def send_group_message(payload: TelegramSendRequest):
+    """Send a message to the control group via one agent's bot, and record it
+    in the group feed."""
+    text = (payload.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message text is required")
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM agents WHERE id=?", (payload.agent_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    token = (row["telegram_bot_token"] or "").strip()
+    if not token or token == "***":
+        raise HTTPException(status_code=400, detail=f"Agent {row['name']} has no Telegram bot token")
+    group_id = _control_group_id()
+    if not group_id:
+        raise HTTPException(status_code=400, detail="Control group id is not configured (TELEGRAM_CONTROL_GROUP_ID)")
+    sent = await multi_bot.send_via_bot(token, group_id, text)
+    if not sent.get("ok"):
+        raise HTTPException(status_code=502, detail=f"Telegram refused to send: {sent.get('description', 'unknown error')}")
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
+            (payload.agent_id, "telegram", "assistant", text),
+        )
+        multi_bot.insert_group_message(conn, agent_id=payload.agent_id,
+                                       bot_username=row["telegram_username"] or "",
+                                       direction="OUT", chat_id=group_id,
+                                       sender_name="Dashboard", text=text)
+    return {"ok": True, "message_id": (sent.get("result") or {}).get("message_id")}
 
 
 @app.put("/api/telegram-hub/settings")
