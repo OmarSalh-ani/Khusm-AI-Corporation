@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db, memory, orchestrator, telegram_hub
+from app import db, memory, multi_bot, orchestrator, telegram_hub
 from app.llm import SUPPORTED_PROVIDERS
 from app.models import (
     AgentCreate,
@@ -143,11 +143,12 @@ async def _telegram_inprocess_poller():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    task = asyncio.create_task(_telegram_inprocess_poller())
+    task = asyncio.create_task(multi_bot.start_all_bots())
     try:
         yield
     finally:
         task.cancel()
+        multi_bot.stop_all_bots()
 
 
 app = FastAPI(title="AI ARMY — Military Command Base", version="3.0.0", lifespan=lifespan)
@@ -204,7 +205,19 @@ def health():
     with db.connect() as conn:
         agents = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
         leader = conn.execute("SELECT name FROM agents WHERE is_leader=1").fetchone()
-    return {"status": "ok", "agents": agents, "leader": leader[0] if leader else None}
+    bots = multi_bot.get_bots_status()
+    return {
+        "status": "ok",
+        "agents": agents,
+        "leader": leader[0] if leader else None,
+        "bots_running": sum(1 for b in bots if b["running"]),
+        "bots_total": len(bots),
+    }
+
+
+@app.get("/api/bots/status")
+def bots_status():
+    return multi_bot.get_bots_status()
 
 
 @app.get("/api/env-check")
