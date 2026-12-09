@@ -719,28 +719,29 @@ async function toggleSkill(id, enabled) { await api(`/api/skills/${id}`, 'PUT', 
 async function delSkill(id) { await api(`/api/skills/${id}`, 'DELETE'); loadSkills(); }
 
 let loadAllRetryTimer = null;
-async function loadAll() {
-  // Load every section independently: one failing request (e.g. a 502 while
-  // the free Render instance wakes up) must not blank the whole UI.
-  const results = await Promise.allSettled([loadCommander(), loadProviders(), loadStats(), loadAgents(), loadEmployees(), loadMemory(), loadSkills(), loadTasks(), loadApprovals(), loadLogs(), loadUsage(), loadTgHub(), loadConnections()]);
-  let failed = results.filter(r => r.status === 'rejected').length;
-  try {
-    await loadHalls();
-  } catch (e) {
-    console.warn('loadHalls failed:', e);
-    failed += 1;
+const _LOADERS = [loadCommander, loadProviders, loadStats, loadAgents, loadEmployees, loadMemory, loadSkills, loadTasks, loadApprovals, loadLogs, loadUsage, loadTgHub, loadConnections, loadHalls];
+async function loadAll(only = null) {
+  // Load sections in small batches so the free Render instance never gets
+  // 13 heavy requests at once (a burst can stall it past the 5s health
+  // check and get the instance killed). Retry only the failed sections.
+  const list = only || _LOADERS;
+  let failed = [];
+  for (let i = 0; i < list.length; i += 5) {
+    const batch = list.slice(i, i + 5);
+    const results = await Promise.allSettled(batch.map(fn => fn()));
+    results.forEach((r, j) => { if (r.status === 'rejected') failed.push(batch[j]); });
+    if (i + 5 < list.length) await new Promise(res => setTimeout(res, 400));
   }
-  const total = results.length + 1;
-  if (failed === total) {
+  if (!only && failed.length === list.length) {
     console.warn('Backend offline — booting Live 3D Military Base Showcase');
     bootLive3DShowcase();
     return;
   }
-  if (failed > 0 && !loadAllRetryTimer) {
-    console.warn('Some sections failed to load (' + failed + '/' + total + '), retrying in 5s…');
-    loadAllRetryTimer = setTimeout(() => { loadAllRetryTimer = null; loadAll(); }, 5000);
+  if (failed.length > 0 && !loadAllRetryTimer) {
+    console.warn('Some sections failed to load (' + failed.length + '), retrying in 5s…');
+    loadAllRetryTimer = setTimeout(() => { loadAllRetryTimer = null; loadAll(failed); }, 5000);
   }
 }
 
 loadAll();
-setInterval(() => { loadStats(); loadLogs(); loadEmployees(); loadGroupFeed(); }, 8000);
+setInterval(() => { loadStats(); loadLogs(); loadEmployees(); loadGroupFeed(); }, 30000);
