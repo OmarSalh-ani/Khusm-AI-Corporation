@@ -424,6 +424,25 @@ async function loadTgHub() {
       </div>
     `).join('') || '<div class="muted">لا توجد بوتات مربوطة بعد.</div>';
   }
+  // Live bots from Render env vars (BOT_TOKENS) — read-only, managed in Render.
+  const envEl = document.getElementById('tgEnvBotsList');
+  if (envEl) {
+    try {
+      const envBots = await api('/api/bots/status');
+      envEl.innerHTML = envBots.map(b => `
+        <div class="mem-item">
+          <div>
+            <b>🤖 ${b.username ? '@' + esc(b.username) : esc(b.agent_name || 'Bot')}</b>
+            ${b.is_leader ? ' <span class="chip" style="background:var(--amber);color:#451a03">Leader</span>' : ''}
+            <span class="chip">${b.running ? '🟢 شغال' : '🔴 واقف'}</span>
+            <div class="muted">${b.agent_name ? 'الجندي: ' + esc(b.agent_name) + ' · ' : ''}${esc(b.mask || '')}</div>
+          </div>
+        </div>
+      `).join('') || '<div class="muted">لا توجد بوتات من متغيرات البيئة.</div>';
+    } catch (e) {
+      envEl.innerHTML = '<div class="muted">تعذّر تحميل بوتات متغيرات البيئة.</div>';
+    }
+  }
 }
 
 async function addTgAccount() {
