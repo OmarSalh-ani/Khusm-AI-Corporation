@@ -142,7 +142,7 @@ async def _send_via_telegram_bot(agent: dict, messages: list) -> dict:
 
     if not token or token == "***":
         return {
-            "content": f"⚠️ الجندي ({name}) غير مربوط بتوكن بوت تليجرام بعد. أضف التوكن من تبويب (الجنود والرتب) أو Render Environment.",
+            "content": f"⚠️ الموظف ({name}) غير مربوط بتوكن بوت تليجرام بعد. أضف التوكن من تبويب الموظفين أو Render Environment.",
             "provider": "telegram",
             "model": "bot-relay",
             "tokens": 0,
@@ -187,6 +187,12 @@ async def _send_via_telegram_bot(agent: dict, messages: list) -> dict:
 
 async def chat(agent: dict, messages: list, custom_base_url: str = "") -> dict:
     """Call the agent's provider with auto-detection of Render Environment LLM keys."""
+    from app.demo_mode import integrations_enabled
+
+    if not integrations_enabled():
+        last = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+        return demo_reply(agent.get("name", "Agent"), agent.get("role", "assistant"), last)
+
     provider = (agent.get("provider") or "telegram").lower()
     model = (agent.get("model") or "").strip()
     api_key = agent.get("_api_key") or os.getenv(f"{provider.upper()}_API_KEY", "").strip()

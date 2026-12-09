@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db, memory, multi_bot, orchestrator, skills_engine, telegram_hub
+from app import db, demo_mode, memory, multi_bot, orchestrator, office_time, skills_engine, telegram_hub
 from app.llm import SUPPORTED_PROVIDERS
 from app.models import (
     AgentCreate,
@@ -38,7 +38,9 @@ from app.models import (
     MemoryCreate,
     MemoryUpdate,
     TaskCreate,
+    TaskHandoverCreate,
     TaskUpdate,
+    CompanySettingsUpdate,
     TelegramAccountCreate,
     TelegramBotCreate,
     TelegramSendRequest,
@@ -113,7 +115,7 @@ async def _telegram_inprocess_poller():
                             if not text.startswith("/"):
                                 conn.execute(
                                     "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
-                                    (text[:120], "Order from Telegram HQ", "working", agent_id),
+                                    (text[:120], "Order from Telegram HQ", "in_progress", agent_id),
                                 )
                         bot_name = row["name"] if row else "Leader"
                         if text.startswith("/start"):
@@ -144,15 +146,18 @@ async def _telegram_inprocess_poller():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    task = asyncio.create_task(multi_bot.start_all_bots())
+    task = None
+    if demo_mode.integrations_enabled():
+        task = asyncio.create_task(multi_bot.start_all_bots())
     try:
         yield
     finally:
-        task.cancel()
-        multi_bot.stop_all_bots()
+        if task is not None:
+            task.cancel()
+            multi_bot.stop_all_bots()
 
 
-app = FastAPI(title="AI ARMY — Military Command Base", version="3.0.0", lifespan=lifespan)
+app = FastAPI(title="Khusm AI Corporation — Virtual Headquarters", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -170,7 +175,7 @@ UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 def get_commander():
     with db.connect() as conn:
         row = conn.execute("SELECT * FROM commander_profile WHERE id=1").fetchone()
-    return dict(row) if row else {"id": 1, "name": "القائد الأعلى", "title": "Supreme Commander", "avatar_url": ""}
+    return dict(row) if row else {"id": 1, "name": "Elmistro", "title": "Chief Executive Officer — Khusm AI Corporation", "avatar_url": ""}
 
 
 @app.put("/api/commander")
@@ -205,15 +210,70 @@ def upload_commander_avatar(payload: CommanderAvatarUpload):
 def health():
     # In-memory only: Render kills the instance when this check takes >5s,
     # and a Turso round-trip can exceed that on the starved free tier.
-    summary = multi_bot.get_agent_summary()
-    bots = multi_bot.get_bots_status()
+    stats = db.get_db_stats()
+    with db.connect() as conn:
+        leader_row = conn.execute("SELECT name FROM agents WHERE is_leader = 1").fetchone()
+    bots = multi_bot.get_bots_status() if demo_mode.integrations_enabled() else []
     return {
         "status": "ok",
-        "agents": summary["agents"],
-        "leader": summary["leader"],
+        "demo_mode": demo_mode.is_demo_mode(),
+        "integrations_enabled": demo_mode.integrations_enabled(),
+        "agents": stats["agents"],
+        "leader": leader_row["name"] if leader_row else None,
         "bots_running": sum(1 for b in bots if b["running"]),
         "bots_total": len(bots),
     }
+
+
+@app.get("/api/app-config")
+def app_config():
+    """Public runtime flags for the dashboard (no secrets)."""
+    cfg = demo_mode.app_config_payload()
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM company_settings WHERE id=1").fetchone()
+    if row:
+        cfg["company_name"] = row["company_name"]
+        cfg["ceo_name"] = row["ceo_name"]
+        cfg["timezone"] = row["timezone"]
+        cfg["logo_url"] = row["logo_url"]
+    return cfg
+
+
+@app.get("/api/company-settings")
+def get_company_settings():
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM company_settings WHERE id=1").fetchone()
+    return dict(row) if row else {}
+
+
+@app.put("/api/company-settings")
+def update_company_settings(payload: CompanySettingsUpdate):
+    fields = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if not fields:
+        return get_company_settings()
+    with db.connect() as conn:
+        sets = ", ".join(f"{k}=?" for k in fields)
+        conn.execute(
+            f"UPDATE company_settings SET {sets}, updated_at=datetime('now') WHERE id=1",
+            tuple(fields.values()),
+        )
+        row = conn.execute("SELECT * FROM company_settings WHERE id=1").fetchone()
+    return dict(row)
+
+
+@app.get("/api/office-time")
+def get_office_time():
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM company_settings WHERE id=1").fetchone()
+    return office_time.serialize_office_time(dict(row) if row else {})
+
+
+def _require_integrations():
+    if not demo_mode.integrations_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="External integrations are disabled in Demo Mode. Set INTEGRATIONS_ENABLED=true and KHUSM_DEMO_MODE=false to enable.",
+        )
 
 
 @app.get("/api/bots/status")
@@ -260,7 +320,7 @@ def _apply_live_status(rows):
             r[0]
             for r in conn.execute(
                 "SELECT DISTINCT assignee_agent_id FROM tasks "
-                "WHERE status='working' AND assignee_agent_id IS NOT NULL"
+                "WHERE status IN ('in_progress','working','new') AND assignee_agent_id IS NOT NULL"
             ).fetchall()
         }
     out = []
@@ -291,12 +351,14 @@ def create_agent(payload: AgentCreate):
     with db.connect() as conn:
         try:
             cur = conn.execute(
-                "INSERT INTO agents (name, role, provider, model, api_key, system_prompt, personality, "
+                "INSERT INTO agents (name, role, job_title, employee_type, provider, model, api_key, system_prompt, personality, "
                 "telegram_bot_token, telegram_username, fallback_provider, fallback_model, custom_base_url, rank, hall_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     payload.name,
                     payload.role,
+                    payload.job_title,
+                    payload.employee_type,
                     payload.provider,
                     payload.model,
                     payload.api_key,
@@ -473,8 +535,19 @@ def list_tasks():
 def create_task(payload: TaskCreate):
     with db.connect() as conn:
         cur = conn.execute(
-            "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
-            (payload.title, payload.description, payload.status, payload.assignee_agent_id),
+            "INSERT INTO tasks (title, description, status, assignee_agent_id, priority, due_date, department, project, required_deliverable) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                payload.title,
+                payload.description,
+                payload.status,
+                payload.assignee_agent_id,
+                payload.priority,
+                payload.due_date,
+                payload.department,
+                payload.project,
+                payload.required_deliverable,
+            ),
         )
         row = conn.execute(
             "SELECT t.*, a.name AS assignee_name FROM tasks t "
@@ -506,6 +579,45 @@ def update_task(task_id: int, payload: TaskUpdate):
     return dict(row)
 
 
+@app.get("/api/tasks/{task_id}/handovers")
+def list_task_handovers(task_id: int):
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT h.*, fa.name AS from_name, ta.name AS to_name FROM task_handovers h "
+            "LEFT JOIN agents fa ON fa.id = h.from_agent_id "
+            "LEFT JOIN agents ta ON ta.id = h.to_agent_id "
+            "WHERE h.task_id=? ORDER BY h.id DESC",
+            (task_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/tasks/{task_id}/handover", status_code=201)
+def handover_task(task_id: int, payload: TaskHandoverCreate):
+    with db.connect() as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        target = conn.execute("SELECT id FROM agents WHERE id=?", (payload.to_agent_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=400, detail="Target employee not found")
+        from_id = task["assignee_agent_id"]
+        conn.execute(
+            "INSERT INTO task_handovers (task_id, from_agent_id, to_agent_id, delivered_output, next_action) VALUES (?,?,?,?,?)",
+            (task_id, from_id, payload.to_agent_id, payload.delivered_output, payload.next_action),
+        )
+        conn.execute(
+            "UPDATE tasks SET assignee_agent_id=?, status='new' WHERE id=?",
+            (payload.to_agent_id, task_id),
+        )
+        row = conn.execute(
+            "SELECT t.*, a.name AS assignee_name FROM tasks t "
+            "LEFT JOIN agents a ON a.id = t.assignee_agent_id WHERE t.id=?",
+            (task_id,),
+        ).fetchone()
+    return dict(row)
+
+
 @app.delete("/api/tasks/{task_id}")
 def delete_task(task_id: int):
     with db.connect() as conn:
@@ -520,6 +632,7 @@ async def dispatch_task(task_id: int):
     """Send a task to the Telegram control group via the assignee's bot, then
     execute it in the background (orchestrator) — the result is posted back
     to the group and the task is marked done/failed with the result stored."""
+    _require_integrations()
     with db.connect() as conn:
         row = conn.execute(
             "SELECT t.*, a.name AS assignee_name, a.telegram_bot_token, a.telegram_username "
@@ -529,7 +642,7 @@ async def dispatch_task(task_id: int):
     if not row:
         raise HTTPException(status_code=404, detail="Task not found")
     if not row["assignee_agent_id"]:
-        raise HTTPException(status_code=400, detail="Task has no assignee — assign a soldier first")
+        raise HTTPException(status_code=400, detail="Task has no assignee — assign an employee first")
     token = (row["telegram_bot_token"] or "").strip()
     if not token or token == "***":
         raise HTTPException(status_code=400, detail=f"Assignee {row['assignee_name']} has no Telegram bot token")
@@ -544,7 +657,7 @@ async def dispatch_task(task_id: int):
         raise HTTPException(status_code=502, detail=f"Telegram refused to send: {sent.get('description', 'unknown error')}")
     bot_username = row["telegram_username"] or ""
     with db.connect() as conn:
-        conn.execute("UPDATE tasks SET status='working' WHERE id=?", (task_id,))
+        conn.execute("UPDATE tasks SET status='in_progress' WHERE id=?", (task_id,))
         conn.execute(
             "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
             (row["assignee_agent_id"], "telegram", "assistant", text),
@@ -671,7 +784,7 @@ def usage():
 def list_halls():
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT h.*, (SELECT COUNT(*) FROM agents a WHERE a.hall_id = h.id) AS soldier_count "
+            "SELECT h.*, (SELECT COUNT(*) FROM agents a WHERE a.hall_id = h.id) AS employee_count "
             "FROM halls h ORDER BY h.id"
         ).fetchall()
     return [dict(r) for r in rows]
@@ -701,6 +814,7 @@ def list_tg_accounts():
 
 @app.post("/api/telegram-hub/accounts", status_code=201)
 def create_tg_account(payload: TelegramAccountCreate):
+    _require_integrations()
     with db.connect() as conn:
         try:
             cur = conn.execute(
@@ -735,6 +849,7 @@ def list_tg_bots():
 
 @app.post("/api/telegram-hub/bots", status_code=201)
 def create_tg_bot(payload: TelegramBotCreate):
+    _require_integrations()
     with db.connect() as conn:
         cur = conn.execute(
             "INSERT INTO telegram_bots (account_id, agent_id, name, username, encrypted_token, group_chat_id, auto_reply) "
@@ -754,6 +869,7 @@ def create_tg_bot(payload: TelegramBotCreate):
 
 @app.post("/api/telegram-hub/bots/{bot_id}/verify")
 async def verify_tg_bot(bot_id: int):
+    _require_integrations()
     with db.connect() as conn:
         row = conn.execute("SELECT * FROM telegram_bots WHERE id=?", (bot_id,)).fetchone()
     if not row:
@@ -798,6 +914,7 @@ def list_group_messages(limit: int = 50):
 async def send_group_message(payload: TelegramSendRequest):
     """Send a message to the control group via one agent's bot, and record it
     in the group feed."""
+    _require_integrations()
     text = (payload.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Message text is required")
@@ -857,6 +974,7 @@ def create_connection(payload: ToolConnectionCreate):
 
 @app.post("/api/connections/{conn_id}/verify")
 async def verify_connection(conn_id: int):
+    _require_integrations()
     with db.connect() as conn:
         row = conn.execute("SELECT * FROM tool_connections WHERE id=?", (conn_id,)).fetchone()
     if not row:

@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db import connect, init_db, make_leader, row_to_dict
+from app.demo_mode import integrations_enabled, is_demo_mode
 from app.llm import demo_reply
 from app.telegram_bot import route_message
 
@@ -26,6 +27,8 @@ def test_single_leader():
 def test_demo_mode():
     r = demo_reply("Writer", "Writer", "hello")
     assert "DEMO MODE" in r["content"]
+    assert is_demo_mode() is True
+    assert integrations_enabled() is False
 
 
 def test_routing():
@@ -33,6 +36,17 @@ def test_routing():
               {"id": 2, "name": "Writer", "is_leader": 0}]
     assert route_message("hello", agents)["agent"]["name"] == "Leader"
     assert route_message("hey @Writer do this", agents)["agent"]["name"] == "Writer"
+
+
+def test_task_workflow_schema():
+    init_db()
+    with connect() as conn:
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='tasks'").fetchone()[0]
+        assert "in_progress" in sql and "waiting_for_review" in sql
+        conn.execute(
+            "INSERT INTO tasks (title, description, status) VALUES (?,?,?)",
+            ("Smoke task", "desc", "backlog"),
+        )
 
 
 def test_secrets_masked():
@@ -44,5 +58,6 @@ if __name__ == "__main__":
     test_single_leader()
     test_demo_mode()
     test_routing()
+    test_task_workflow_schema()
     test_secrets_masked()
     print("smoke tests passed")

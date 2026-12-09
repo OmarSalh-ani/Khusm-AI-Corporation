@@ -14,6 +14,9 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from app import khusm_seed
+from app.migrations import migrate_tasks_workflow
+
 try:
     import libsql_experimental as libsql
 except ImportError:
@@ -233,9 +236,19 @@ def init_db() -> None:
             );
             CREATE TABLE IF NOT EXISTS commander_profile (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
-                name TEXT NOT NULL DEFAULT 'القائد الأعلى',
-                title TEXT NOT NULL DEFAULT 'Supreme Commander',
+                name TEXT NOT NULL DEFAULT 'Elmistro',
+                title TEXT NOT NULL DEFAULT 'Chief Executive Officer — Khusm AI Corporation',
                 avatar_url TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS company_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                company_name TEXT NOT NULL DEFAULT 'Khusm AI Corporation',
+                logo_url TEXT NOT NULL DEFAULT '',
+                ceo_name TEXT NOT NULL DEFAULT 'Elmistro',
+                timezone TEXT NOT NULL DEFAULT 'Africa/Cairo',
+                demo_seed_version INTEGER NOT NULL DEFAULT 0,
+                branding_json TEXT NOT NULL DEFAULT '{}',
                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
             CREATE TABLE IF NOT EXISTS telegram_accounts (
@@ -317,23 +330,30 @@ def init_db() -> None:
         _ensure_column(conn, "agents", "hall_id", "INTEGER REFERENCES halls(id) ON DELETE SET NULL")
         _ensure_column(conn, "logs", "session_id", "INTEGER REFERENCES sessions(id) ON DELETE SET NULL")
         _ensure_column(conn, "tasks", "result", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "priority", "TEXT NOT NULL DEFAULT 'normal'")
+        _ensure_column(conn, "tasks", "due_date", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "department", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "project", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "agents", "employee_type", "TEXT NOT NULL DEFAULT 'simulated'")
+        _ensure_column(conn, "agents", "job_title", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "agents", "appearance_json", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "tasks", "required_deliverable", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "halls", "capacity", "INTEGER NOT NULL DEFAULT 8")
+        _ensure_column(conn, "company_settings", "office_time_mode", "TEXT NOT NULL DEFAULT 'realtime'")
+        _ensure_column(conn, "company_settings", "office_time_offset_sec", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "company_settings", "office_time_speed", "REAL NOT NULL DEFAULT 1.0")
+        _ensure_column(conn, "company_settings", "graphics_quality", "TEXT NOT NULL DEFAULT 'high'")
+        migrate_tasks_workflow(conn)
         _ensure_column(conn, "telegram_messages", "agent_id", "INTEGER REFERENCES agents(id) ON DELETE SET NULL")
         _ensure_column(conn, "telegram_messages", "bot_username", "TEXT NOT NULL DEFAULT ''")
         conn.execute(
             "INSERT OR IGNORE INTO commander_profile (id, name, title, avatar_url) "
-            "VALUES (1, 'القائد الأعلى', 'Supreme Commander', '')"
+            "VALUES (1, 'Elmistro', 'Chief Executive Officer — Khusm AI Corporation', '')"
         )
         conn.execute("INSERT OR IGNORE INTO hub_settings (id) VALUES (1)")
-        if conn.execute("SELECT COUNT(*) FROM halls").fetchone()[0] == 0:
-            conn.executemany(
-                "INSERT INTO halls (name, name_ar, icon, accent_color, description) VALUES (?,?,?,?,?)",
-                [
-                    ("HQ Command", "قاعة القيادة العليا", "⭐", "#f59e0b", "Supreme Commander & Field Generals"),
-                    ("Intel & Research", "قاعة الاستخبارات والبحث", "🛰️", "#06b6d4", "Intelligence, Research & Analysis"),
-                    ("Dev & Ops", "قاعة العمليات والتطوير", "⚙️", "#22c55e", "Engineering, Automation & Execution"),
-                    ("Comms & Growth", "قاعة الاتصالات والتسويق", "📡", "#a855f7", "Telegram Hub, Content & Outreach"),
-                ],
-            )
+        khusm_seed.ensure_company_settings(conn)
+        khusm_seed.ensure_khusm_departments(conn)
+        khusm_seed.ensure_khusm_commander(conn)
 
         # Auto-sync Telegram bot tokens from env vars (survives Render Free restarts)
         leader_tok = (os.getenv("LEADER_TELEGRAM_TOKEN", "") or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
@@ -385,45 +405,50 @@ def init_db() -> None:
         count = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
         if count == 0:
             conn.execute(
-                "INSERT INTO agents (name, role, provider, model, system_prompt, personality, is_leader, telegram_bot_token) "
-                "VALUES (?,?,?,?,?,?,1,?)",
-                ("Leader", "قائد ميداني — يوزّع الأوامر عبر بوت تليجرام",
-                 "telegram", "",
-                 "You are the office manager. Receive the request, decide which specialist should do it, and hand it off. Never do specialist work yourself if a specialist exists.",
-                 "Calm, organised, decisive.", leader_tok),
+                "INSERT INTO agents (name, role, job_title, employee_type, provider, model, system_prompt, personality, is_leader, telegram_bot_token, rank, hall_id) "
+                "VALUES (?,?,?,?,?,?,?,?,1,?,?,?)",
+                ("Elmistro", "Chief Executive — strategic oversight and approvals",
+                 "Chief Executive Officer", "human", "demo", "",
+                 "You are the CEO of Khusm AI Corporation. Prioritise clarity, delegate to department leads, and track outcomes in the task board.",
+                 "Visionary, calm, decisive.", leader_tok, "CEO",
+                 conn.execute("SELECT id FROM halls WHERE name='Executive Office'").fetchone()[0]),
             )
             conn.execute(
-                "INSERT INTO agents (name, role, provider, model, system_prompt, personality) "
-                "VALUES (?,?,?,?,?,?)",
-                ("Researcher", "ضابط استخبارات وبحث — متصل ببوت تليجرام",
-                 "telegram", "",
-                 "You are a researcher. Find accurate facts, cite sources, and summarise briefly.",
-                 "Curious, precise."),
+                "INSERT INTO agents (name, role, job_title, employee_type, provider, model, system_prompt, personality, rank, hall_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("Sara Hassan", "Claims operations lead",
+                 "Claims Manager", "simulated", "demo", "",
+                 "You coordinate claims processing workflows and escalations.",
+                 "Empathetic, detail-oriented.", "Manager",
+                 conn.execute("SELECT id FROM halls WHERE name='Claims'").fetchone()[0]),
             )
             conn.execute(
-                "INSERT INTO agents (name, role, provider, model, system_prompt, personality) "
-                "VALUES (?,?,?,?,?,?)",
-                ("Writer", "ضابط اتصالات ومحتوى — متصل ببوت تليجرام",
-                 "telegram", "",
-                 "You are a writer. Draft clear, short, human-sounding text.",
-                 "Clear, friendly."),
+                "INSERT INTO agents (name, role, job_title, employee_type, provider, model, system_prompt, personality, rank, hall_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("Omar Nabil", "Software delivery",
+                 "Senior Software Engineer", "simulated", "demo", "",
+                 "You build and maintain internal platforms including this virtual headquarters.",
+                 "Pragmatic, collaborative.", "Engineer",
+                 conn.execute("SELECT id FROM halls WHERE name='Software Engineering'").fetchone()[0]),
             )
             conn.execute(
                 "INSERT INTO memory_items (scope, category, content, tags, importance) "
-                "VALUES ('global', 'office', 'Unified Agent Office runs on one single SQLite database with shared memory across all agents and channels.', 'architecture,office', 3)"
+                "VALUES ('global', 'office', 'Khusm AI Corporation runs locally in Demo Mode: tasks, employees, and the 3D HQ work without external API credentials.', 'khusm,demo,office', 3)"
             )
             conn.execute(
-                "INSERT INTO logs (channel, role, content) VALUES ('dashboard','system','Office created with a demo leader, two specialists, and Unified Memory. Add your own API keys to go live.')"
+                "INSERT INTO logs (channel, role, content) VALUES ('dashboard','system','Khusm AI Corporation demo data seeded. Integrations remain disabled until explicitly configured.')"
             )
 
         # Assign halls AFTER agents exist (fresh seeds and existing DBs alike).
         # Previously these UPDATEs ran inside the halls-seed block, before the
         # agents-seed block above, so they never matched anything and every
         # agent kept hall_id NULL.
-        conn.execute("UPDATE agents SET hall_id = 1 WHERE hall_id IS NULL AND is_leader = 1")
-        conn.execute("UPDATE agents SET hall_id = 2 WHERE hall_id IS NULL AND name = 'Researcher'")
-        conn.execute("UPDATE agents SET hall_id = 4 WHERE hall_id IS NULL AND name = 'Writer'")
-        conn.execute("UPDATE agents SET hall_id = 3 WHERE hall_id IS NULL")
+        exec_hall = conn.execute("SELECT id FROM halls WHERE name='Executive Office'").fetchone()
+        eng_hall = conn.execute("SELECT id FROM halls WHERE name='Software Engineering'").fetchone()
+        if exec_hall:
+            conn.execute("UPDATE agents SET hall_id = ? WHERE hall_id IS NULL AND is_leader = 1", (exec_hall[0],))
+        if eng_hall:
+            conn.execute("UPDATE agents SET hall_id = ? WHERE hall_id IS NULL AND name IN ('Writer','Omar Nabil')", (eng_hall[0],))
 
 
 def row_to_dict(row):

@@ -3,31 +3,57 @@ let agents = [];
 let providers = [];
 let halls = [];
 let activeHallId = 'all';
+let appConfig = { demo_mode: true, integrations_enabled: false };
+
+function scene3D() {
+  const s = window.Khusm3D || window.Army3D || {};
+  return {
+    syncEmployees: (a) => (s.syncEmployees || s.syncSoldiers || (() => {}))(a),
+    syncSoldiers: (a) => (s.syncEmployees || s.syncSoldiers || (() => {}))(a),
+    triggerGreeting: (ids, msg) => (s.triggerGreeting || s.triggerSalute || (() => {}))(ids, msg),
+    triggerSalute: (ids, msg) => (s.triggerGreeting || s.triggerSalute || (() => {}))(ids, msg),
+    setCeoAvatar: (url) => (s.setCommanderAvatar || (() => {}))(url),
+    setCommanderAvatar: (url) => (s.setCommanderAvatar || (() => {}))(url),
+    setHallTheme: s.setHallTheme || (() => {}),
+    focusCamera: s.focusCamera || (() => {}),
+    followEmployee: s.followEmployee || (() => {}),
+    setQuality: s.setQuality || (() => {}),
+  };
+}
+
+function toggleHqFullscreen() {
+  const stage = document.getElementById('army3dStage');
+  if (!stage) return;
+  stage.classList.toggle('is-fullscreen');
+  window.dispatchEvent(new Event('resize'));
+}
 
 const I18N = {
   ar: {
-    brandTitle: 'المكتب الموحد', brandSub: 'قاعدة بيانات واحدة • ميموري موحد',
-    navOverview: 'مركز القيادة', navAgents: 'الوكلاء والهيكل', navEmployees: 'الموظفين', navMemory: 'الميموري الموحد',
-    navKanban: 'لوحة المهام', navApprovals: 'الموافقات', navLogs: 'السجلات والاستهلاك',
-    theme: 'المظهر', refresh: 'تحديث', office2d: 'المكتب الحي 2D',
-    chatTitle: 'محادثة مع الريس (بالميموري الموحد)', verifyLabel: 'تحقق متقاطع', send: 'إرسال',
-    agentsTitle: 'إدارة الوكلاء', addAgent: 'إضافة وكيل', memoryTitle: 'خزنة الميموري الموحد (FTS5)',
+    brandTitle: 'Khusm AI Corporation', brandSub: 'المقر الافتراضي • قاعدة بيانات واحدة',
+    navOverview: 'المقر الرئيسي 3D', navAgents: 'الموظفون', navEmployees: 'سجل الموظفين', navMemory: 'المعرفة المؤسسية',
+    navKanban: 'لوحة المهام', navApprovals: 'الموافقات', navSettings: 'الإعدادات', navLogs: 'السجلات والاستهلاك',
+    theme: 'المظهر', refresh: 'تحديث', office2d: 'المقر الافتراضي 3D',
+    chatTitle: 'محادثة مع المدير التنفيذي', verifyLabel: 'تحقق متقاطع', send: 'إرسال',
+    agentsTitle: 'إدارة الموظفين', addAgent: 'إضافة موظف', memoryTitle: 'خزنة الميموري الموحد (FTS5)',
+    saluteAll: 'تحية صباحية للفريق',
     exportDb: 'تصدير قاعدة البيانات JSON', save: 'حفظ', kanbanTitle: 'لوحة المهام (Attention Board)',
     add: 'إضافة', approvalsTitle: 'طابور الموافقات (تليجرام + الداشبورد)',
     logsTitle: 'السجلات الحية', usageTitle: 'الاستهلاك والتكلفة',
-    leader: '👑 الريس', makeLeader: 'عيّن ريس', edit: 'تعديل', del: 'حذف'
+    leader: '👔 المدير التنفيذي', makeLeader: 'تعيين كمدير تنفيذي', edit: 'تعديل', del: 'حذف'
   },
   en: {
-    brandTitle: 'Unified Office', brandSub: 'Single DB • Unified Memory',
-    navOverview: 'Command Center', navAgents: 'Agents & Org', navEmployees: 'Employees', navMemory: 'Unified Memory',
-    navKanban: 'Attention Board', navApprovals: 'Approvals', navLogs: 'Logs & Usage',
-    theme: 'Theme', refresh: 'Refresh', office2d: '2D Live Office',
-    chatTitle: 'Chat with Leader (Unified Memory)', verifyLabel: 'Cross-Verify', send: 'Send',
-    agentsTitle: 'Agents Roster', addAgent: 'Add Agent', memoryTitle: 'Unified Memory Vault (FTS5)',
+    brandTitle: 'Khusm AI Corporation', brandSub: 'Virtual HQ • Single SQLite DB',
+    navOverview: 'Headquarters 3D', navAgents: 'Employees', navEmployees: 'Employee directory', navMemory: 'Corporate Memory',
+    navKanban: 'Tasks', navApprovals: 'Approvals', navSettings: 'Settings', navLogs: 'Logs & Usage',
+    theme: 'Theme', refresh: 'Refresh', office2d: 'Virtual headquarters 3D',
+    chatTitle: 'Chat with CEO (unified memory)', verifyLabel: 'Cross-Verify', send: 'Send',
+    agentsTitle: 'Employee management', addAgent: 'Add employee', memoryTitle: 'Unified Memory Vault (FTS5)',
+    saluteAll: 'Morning team greeting',
     exportDb: 'Export Single DB JSON', save: 'Save', kanbanTitle: 'Attention Board (Kanban)',
     add: 'Add', approvalsTitle: 'Approvals Queue (Telegram + Web)',
     logsTitle: 'Live Logs', usageTitle: 'Usage & Cost',
-    leader: '👑 Leader', makeLeader: 'Set Leader', edit: 'Edit', del: 'Delete'
+    leader: '👔 CEO', makeLeader: 'Set as CEO', edit: 'Edit', del: 'Delete'
   }
 };
 
@@ -88,7 +114,7 @@ async function loadStats() {
   badge.textContent = s.pending_approvals;
 
   document.getElementById('kpiGrid').innerHTML = `
-    <div class="kpi"><div class="label">👥 Agents</div><div class="val">${s.agents}</div><div class="sub">1 Leader + ${Math.max(0, s.agents - 1)} Specialists</div></div>
+    <div class="kpi"><div class="label">👥 Employees</div><div class="val">${s.agents}</div><div class="sub">CEO + ${Math.max(0, s.agents - 1)} team members</div></div>
     <div class="kpi"><div class="label">🧠 Unified Memory</div><div class="val">${s.memories}</div><div class="sub">FTS5 Searchable</div></div>
     <div class="kpi"><div class="label">📋 Tasks</div><div class="val">${s.tasks}</div><div class="sub">Attention Board</div></div>
     <div class="kpi"><div class="label">✅ Pending Approvals</div><div class="val" style="color:${s.pending_approvals ? 'var(--amber)' : 'var(--green)'}">${s.pending_approvals}</div><div class="sub">Total: ${s.approvals}</div></div>
@@ -98,12 +124,12 @@ async function loadStats() {
 
 async function loadCommander() {
   const c = await api('/api/commander');
-  document.getElementById('commanderName').textContent = c.name || 'القائد الأعلى';
-  document.getElementById('commanderTitle').textContent = c.title || 'Supreme Commander';
+  document.getElementById('commanderName').textContent = c.name || 'Elmistro';
+  document.getElementById('commanderTitle').textContent = c.title || 'Chief Executive Officer';
   const box = document.getElementById('commanderAvatarBox');
   if (c.avatar_url) {
     box.innerHTML = `<img src="${esc(c.avatar_url)}?t=${Date.now()}" style="width:100%;height:100%;object-fit:cover">`;
-    if (window.Army3D) window.Army3D.setCommanderAvatar(c.avatar_url);
+    if (c.avatar_url) scene3D().setCommanderAvatar(c.avatar_url);
   }
 }
 
@@ -114,7 +140,7 @@ async function uploadCommanderPhoto(input) {
   reader.onload = async () => {
     await api('/api/commander/avatar', 'POST', { data_url: reader.result });
     await loadCommander();
-    if (window.Army3D) window.Army3D.triggerSalute(null, 'تحية للقائد الأعلى! 🫡');
+    scene3D().triggerGreeting(null, 'Welcome to Khusm AI Corporation 👋');
   };
   reader.readAsDataURL(file);
 }
@@ -123,11 +149,11 @@ async function loadHalls() {
   halls = await api('/api/halls');
   const tabs = document.getElementById('hallTabs');
   if (tabs) {
-    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل القاعدة (${agents.length})</button>`;
+    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل المقر (${agents.length})</button>`;
     const hBtns = halls.map(h => `
       <button class="btn ${String(activeHallId) === String(h.id) ? '' : 'ghost'}"
               style="${String(activeHallId) === String(h.id) ? `background:${h.accent_color};color:#052e16` : ''}"
-              onclick="selectHall(${h.id})">${esc(h.icon)} ${esc(lang === 'ar' ? (h.name_ar || h.name) : h.name)} (${h.soldier_count || 0})</button>
+              onclick="selectHall(${h.id})">${esc(h.icon)} ${esc(lang === 'ar' ? (h.name_ar || h.name) : h.name)} (${h.employee_count ?? h.soldier_count ?? 0})</button>
     `).join('');
     tabs.innerHTML = allBtn + hBtns;
   }
@@ -140,10 +166,9 @@ async function loadHalls() {
 function selectHall(id) {
   activeHallId = id;
   const h = halls.find(x => String(x.id) === String(id));
-  const filtered = id === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(id));
-  if (window.Army3D) {
-    window.Army3D.setHallTheme(h ? h.accent_color : '#22c55e');
-    window.Army3D.syncSoldiers(filtered);
+  {
+    scene3D().setHallTheme(h ? h.accent_color : '#087F70');
+    syncHeadquarters3D();
   }
   loadHalls();
 }
@@ -155,24 +180,52 @@ async function addHallPrompt() {
   await loadHalls();
 }
 
+async function enrichAgentsFor3D(list) {
+  if (!list.length) return list;
+  const [tasks, officeTime] = await Promise.all([
+    api('/api/tasks').catch(() => []),
+    api('/api/office-time').catch(() => ({ is_work_hours: true })),
+  ]);
+  const hallById = Object.fromEntries((halls.length ? halls : await api('/api/halls').catch(() => [])).map(h => [h.id, h]));
+  return list.map(a => {
+    const hall = hallById[a.hall_id];
+    const activeTask = tasks.find(t => t.assignee_agent_id === a.id && isActiveTaskStatus(t.status));
+    const onTask = !!activeTask;
+    const simulatedShift = a.employee_type === 'simulated' && officeTime.is_work_hours;
+    const forceWork = a.is_leader || a.status === 'working' || onTask || simulatedShift;
+    return {
+      ...a,
+      hall_name: hall?.name || a.hall_name || '',
+      current_task: activeTask?.title || a.current_task || '',
+      status: forceWork ? 'working' : a.status,
+      _force_work: forceWork,
+    };
+  });
+}
+
+async function syncHeadquarters3D() {
+  const base = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
+  const enriched = await enrichAgentsFor3D(base);
+  scene3D().syncEmployees(enriched);
+}
+
 async function loadAgents() {
   agents = await api('/api/agents');
   const leader = agents.find(a => a.is_leader);
-  document.getElementById('topLeader').textContent = leader ? `⭐ ${leader.rank || 'General'} ${leader.name}` : '⭐ —';
-  document.getElementById('officeSubtitle').textContent = `${agents.length} soldiers on duty`;
+  document.getElementById('topLeader').textContent = leader ? `⭐ ${leader.job_title || leader.rank || ''} ${leader.name}` : '⭐ —';
+  document.getElementById('officeSubtitle').textContent = `${agents.length} employees · walk-in from reception during work hours`;
 
-  const visibleSoldiers = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
-  if (window.Army3D) window.Army3D.syncSoldiers(visibleSoldiers);
+  await syncHeadquarters3D();
 
   const tgBotAgent = document.getElementById('tg-bot-agent');
   if (tgBotAgent) {
-    tgBotAgent.innerHTML = '<option value="">ربط بجندي (اختياري)</option>' + agents.map(a => `<option value="${a.id}">${esc(a.rank || 'Captain')} ${esc(a.name)}</option>`).join('');
+    tgBotAgent.innerHTML = '<option value="">ربط بموظف (اختياري)</option>' + agents.map(a => `<option value="${a.id}">${esc(a.job_title || a.rank || '')} ${esc(a.name)}</option>`).join('');
   }
 
   // Group-feed send box agent dropdown
   const gfAgent = document.getElementById('gf-agent');
   if (gfAgent) {
-    gfAgent.innerHTML = agents.map(a => `<option value="${a.id}">${esc(a.rank || 'Captain')} ${esc(a.name)}</option>`).join('');
+    gfAgent.innerHTML = agents.map(a => `<option value="${a.id}">${esc(a.job_title || a.rank || '')} ${esc(a.name)}</option>`).join('');
   }
 
   // Agents Roster
@@ -198,8 +251,7 @@ async function loadAgents() {
   sel.innerHTML = '<option value="">Unassigned</option>' + agents.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
 }
 
-// Bot status chip: a managed soldier is NOT "stopped" — it is alive under
-// the Leader's command (only the Leader polls; soldiers work through him).
+// Bot status chip for linked employee bots (integrations disabled in demo mode).
 // Only a failed token (running:false) shows as stopped.
 function botStatusChip(b) {
   if (!b) return '⚪ بدون بوت';
@@ -227,14 +279,14 @@ async function loadEmployees() {
     });
     el.innerHTML = agts.map(a => {
       const b = botByAgent[a.id];
-      const current = tasks.filter(t => t.assignee_agent_id === a.id && (t.status === 'working' || t.status === 'waiting'))
+      const current = tasks.filter(t => t.assignee_agent_id === a.id && isActiveTaskStatus(t.status))
         .sort((x, y) => y.id - x.id)[0];
       const lastLog = tgLogs.filter(l => l.agent_id === a.id).slice(-1)[0];
       return `
         <div class="agent-card ${a.is_leader ? 'leader' : ''}">
           <div class="row" style="justify-content:space-between">
             <div>
-              <b>${esc(a.rank || 'Captain')} ${esc(a.name)}</b>
+              <b>${esc(a.job_title || a.rank || '')} ${esc(a.name)}</b>
               ${a.is_leader ? `<span class="chip" style="background:var(--amber);color:#451a03">${I18N[lang].leader}</span>` : ''}
               <span class="chip">${a.status === 'working' ? '🟢 شغال' : '⚪ فاضي'}</span>
               <div class="muted">${esc(a.role || '')}</div>
@@ -271,7 +323,9 @@ function openAgentModal(id = null) {
   document.getElementById('a-id').value = a ? a.id : '';
   document.getElementById('modalTitle').textContent = a ? `✏️ ${a.name}` : `➕ ${I18N[lang].addAgent}`;
   document.getElementById('f-name').value = a ? a.name : '';
-  document.getElementById('f-rank').value = a ? (a.rank || 'Captain') : 'Captain';
+  document.getElementById('f-rank').value = a ? (a.rank || 'Specialist') : 'Specialist';
+  if (document.getElementById('f-job-title')) document.getElementById('f-job-title').value = a ? (a.job_title || '') : '';
+  if (document.getElementById('f-employee-type')) document.getElementById('f-employee-type').value = a ? (a.employee_type || 'simulated') : 'simulated';
   document.getElementById('f-role').value = a ? a.role : '';
   if (document.getElementById('f-hall')) document.getElementById('f-hall').value = a && a.hall_id ? a.hall_id : (halls[0]?.id || '');
   document.getElementById('f-provider').value = a ? (a.provider || 'telegram') : 'telegram';
@@ -294,6 +348,8 @@ async function saveAgent() {
   const payload = {
     name: document.getElementById('f-name').value.trim(),
     rank: document.getElementById('f-rank').value,
+    job_title: document.getElementById('f-job-title')?.value.trim() || '',
+    employee_type: document.getElementById('f-employee-type')?.value || 'simulated',
     hall_id: document.getElementById('f-hall')?.value ? Number(document.getElementById('f-hall').value) : null,
     role: document.getElementById('f-role').value.trim() || 'assistant',
     provider: document.getElementById('f-provider').value || 'telegram',
@@ -313,7 +369,7 @@ async function saveAgent() {
 }
 
 async function makeLeader(id) { await api(`/api/agents/${id}/make-leader`, 'POST'); loadAll(); }
-async function delAgent(id) { if (!confirm('Delete agent?')) return; await api(`/api/agents/${id}`, 'DELETE'); loadAll(); }
+async function delAgent(id) { if (!confirm('Remove this employee?')) return; await api(`/api/agents/${id}`, 'DELETE'); loadAll(); }
 
 // Unified Memory
 async function loadMemory() {
@@ -364,53 +420,97 @@ async function exportSingleDb() {
   a.click();
 }
 
+const TASK_COLUMNS = [
+  ['backlog', 'Backlog'],
+  ['new', 'New'],
+  ['in_progress', 'In Progress'],
+  ['waiting_for_review', 'Review'],
+  ['blocked', 'Blocked'],
+  ['completed', 'Completed'],
+  ['cancelled', 'Cancelled'],
+];
+
+function isActiveTaskStatus(s) {
+  return ['in_progress', 'working', 'new'].includes(s);
+}
+
 // Kanban
 async function loadTasks() {
-  // The reassign dropdown needs the agent list; loadAll runs loaders
-  // concurrently, so fetch it here if loadAgents hasn't filled it yet.
   if (!agents.length) { try { agents = await api('/api/agents'); } catch (e) {} }
   const ts = await api('/api/tasks');
-  const cols = { waiting: [], working: [], done: [], failed: [] };
-  ts.forEach(t => (cols[t.status] || cols.waiting).push(t));
-  document.getElementById('kanbanBoard').innerHTML = Object.entries(cols).map(([k, list]) => `
+  const cols = Object.fromEntries(TASK_COLUMNS.map(([k]) => [k, []]));
+  ts.forEach(t => {
+    const k = cols[t.status] ? t.status : (t.status === 'working' ? 'in_progress' : t.status === 'waiting' ? 'backlog' : 'backlog');
+    (cols[k] || cols.backlog).push(t);
+  });
+  document.getElementById('kanbanBoard').innerHTML = TASK_COLUMNS.map(([k, label]) => {
+    const list = cols[k] || [];
+    return `
     <div class="k-col">
-      <h3>${k} (${list.length})</h3>
+      <h3>${label} (${list.length})</h3>
       ${list.map(t => `
         <div class="k-task">
           <b>${esc(t.title)}</b>
-          ${t.assignee_name ? `<div class="muted">🤖 ${esc(t.assignee_name)}</div>` : ''}
+          ${t.project ? `<div class="muted">📁 ${esc(t.project)}</div>` : ''}
+          ${t.department ? `<div class="muted">🏢 ${esc(t.department)}</div>` : ''}
+          ${t.priority ? `<span class="chip">${esc(t.priority)}</span>` : ''}
+          ${t.assignee_name ? `<div class="muted">👤 ${esc(t.assignee_name)}</div>` : ''}
           ${t.description ? `<div class="muted">${esc(t.description)}</div>` : ''}
-          ${t.result ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">✅ النتيجة: ${esc(t.result.slice(0, 500))}${t.result.length > 500 ? '…' : ''}</div>` : ''}
-          <div class="row" style="margin-top:8px">
-            ${t.assignee_agent_id && (k === 'waiting' || k === 'working') ? `<button class="btn amber" onclick="dispatchTask(${t.id})">📤 إرسال للجروب</button>` : ''}
-            ${k !== 'working' ? `<button class="btn ghost" onclick="setTask(${t.id},'working')">Working</button>` : ''}
-            ${k !== 'done' ? `<button class="btn ok" onclick="setTask(${t.id},'done')">Done</button>` : ''}
+          ${t.result ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">✅ ${esc(t.result.slice(0, 400))}${t.result.length > 400 ? '…' : ''}</div>` : ''}
+          <div class="row" style="margin-top:8px;flex-wrap:wrap">
+            ${k !== 'in_progress' ? `<button class="btn ghost" onclick="setTask(${t.id},'in_progress')">Start</button>` : ''}
+            ${k !== 'completed' ? `<button class="btn ok" onclick="setTask(${t.id},'completed')">Complete</button>` : ''}
+            ${k !== 'blocked' ? `<button class="btn amber" onclick="setTask(${t.id},'blocked')">Block</button>` : ''}
             <button class="btn danger" onclick="deleteTask(${t.id})">✕</button>
           </div>
           <div class="row" style="margin-top:6px">
-            <select onchange="reassignTask(${t.id}, this.value)" style="flex:1">
-              <option value="">إعادة تعيين لـ…</option>
-              ${agents.map(a => `<option value="${a.id}" ${t.assignee_agent_id === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+            <select onchange="handoverTask(${t.id}, this.value)" style="flex:1">
+              <option value="">Handover to…</option>
+              ${agents.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}
             </select>
           </div>
         </div>
       `).join('')}
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
+}
+
+async function handoverTask(taskId, toAgentId) {
+  if (!toAgentId) return;
+  const out = prompt('Delivered output (optional):', '') || '';
+  const next = prompt('Next required action (optional):', '') || '';
+  await api(`/api/tasks/${taskId}/handover`, 'POST', {
+    to_agent_id: Number(toAgentId),
+    delivered_output: out,
+    next_action: next,
+  });
+  loadTasks();
 }
 
 async function addTask() {
   const title = document.getElementById('t-title').value.trim();
   if (!title) return;
   const assignee = document.getElementById('t-assignee').value;
-  await api('/api/tasks', 'POST', { title, assignee_agent_id: assignee ? Number(assignee) : null });
+  await api('/api/tasks', 'POST', {
+    title,
+    assignee_agent_id: assignee ? Number(assignee) : null,
+    project: document.getElementById('t-project')?.value.trim() || '',
+    department: document.getElementById('t-department')?.value.trim() || '',
+    priority: document.getElementById('t-priority')?.value || 'normal',
+    status: 'new',
+  });
   document.getElementById('t-title').value = '';
-  if (window.Army3D) window.Army3D.triggerSalute(assignee ? [Number(assignee)] : null, 'تم استلام المهمة! 🫡');
+  scene3D().triggerGreeting(assignee ? [Number(assignee)] : null, 'Task received ✓');
   loadTasks();
   loadStats();
+  loadAgents();
 }
 
-async function setTask(id, status) { await api(`/api/tasks/${id}`, 'PATCH', { status }); loadTasks(); }
+async function setTask(id, status) {
+  await api(`/api/tasks/${id}`, 'PATCH', { status });
+  loadTasks();
+  loadAgents();
+}
 
 async function dispatchTask(id) {
   try {
@@ -458,7 +558,7 @@ async function addApproval() {
 
 async function decide(id, action) {
   await api(`/api/approvals/${id}/${action}`, 'POST');
-  if (action === 'approve' && window.Army3D) window.Army3D.triggerSalute(null, 'تمت الموافقة يا فندم! 🫡');
+  if (action === 'approve') scene3D().triggerGreeting(null, 'Approval recorded ✓');
   loadApprovals(); loadStats();
 }
 
@@ -472,7 +572,7 @@ async function sendChat() {
   const box = document.getElementById('chatLog');
   box.innerHTML += `<div class="msg user"><b>You:</b> ${esc(message)}</div>`;
   const r = await api('/api/chat', 'POST', { message, verify });
-  if (window.Army3D) window.Army3D.triggerSalute(r.salute_agents || null, 'أمرك يا فندم! 🫡');
+  scene3D().triggerGreeting(r.salute_agents || null, 'Acknowledged ✓');
   let extra = '';
   if (r.failover_used) extra += `\n⚠️ Quota Relay used (${r.provider}/${r.model})`;
   if (r.handoffs && r.handoffs.length) extra += r.handoffs.map(h => `\n↪️ [${h.agent}]: ${h.reply}`).join('');
@@ -519,7 +619,7 @@ async function loadTgHub() {
       <div class="mem-item">
         <div>
           <b>🤖 ${esc(b.name)}</b> <span class="chip">${esc(b.status)}</span>
-          <div class="muted">${b.username ? '@' + esc(b.username) : ''} ${b.agent_name ? '· الجندي: ' + esc(b.agent_name) : ''} ${b.group_chat_id ? '· Group: ' + esc(b.group_chat_id) : ''}</div>
+          <div class="muted">${b.username ? '@' + esc(b.username) : ''} ${b.agent_name ? '· الموظف: ' + esc(b.agent_name) : ''} ${b.group_chat_id ? '· Group: ' + esc(b.group_chat_id) : ''}</div>
         </div>
         <div class="row">
           <button class="btn ghost" onclick="verifyTgBot(${b.id})">فحص</button>
@@ -537,9 +637,9 @@ async function loadTgHub() {
         <div class="mem-item">
           <div>
             <b>🤖 ${b.username ? '@' + esc(b.username) : esc(b.agent_name || 'Bot')}</b>
-            ${b.is_leader ? ' <span class="chip" style="background:var(--amber);color:#451a03">Leader</span>' : ''}
+            ${b.is_leader ? ' <span class="chip" style="background:var(--amber);color:#451a03">CEO</span>' : ''}
             <span class="chip">${botStatusChip(b)}</span>
-            <div class="muted">${b.agent_name ? 'الجندي: ' + esc(b.agent_name) + ' · ' : ''}${esc(b.mask || '')}</div>
+            <div class="muted">${b.agent_name ? 'الموظف: ' + esc(b.agent_name) + ' · ' : ''}${esc(b.mask || '')}</div>
           </div>
         </div>
       `).join('') || '<div class="muted">لا توجد بوتات من متغيرات البيئة.</div>';
@@ -602,7 +702,7 @@ async function sendGroupMessage() {
   const agentId = document.getElementById('gf-agent').value;
   const inp = document.getElementById('gf-text');
   const text = inp.value.trim();
-  if (!agentId || !text) return alert('اختار الجندي واكتب الرسالة');
+  if (!agentId || !text) return alert('اختار الموظف واكتب الرسالة');
   try {
     await api('/api/telegram-hub/send', 'POST', { agent_id: Number(agentId), text });
     inp.value = '';
@@ -649,47 +749,58 @@ async function verifyConn(id) {
 async function delConn(id) { await api(`/api/connections/${id}`, 'DELETE'); loadConnections(); }
 
 const DEMO_HALLS = [
-  { id: 1, name: 'HQ Command', name_ar: 'قاعة القيادة العليا', icon: '⭐', accent_color: '#f59e0b', soldier_count: 3 },
-  { id: 2, name: 'Intel & Research', name_ar: 'قاعة الاستخبارات والبحث', icon: '🛰️', accent_color: '#06b6d4', soldier_count: 3 },
-  { id: 3, name: 'Dev & Ops', name_ar: 'قاعة العمليات والتطوير', icon: '⚙️', accent_color: '#22c55e', soldier_count: 3 },
-  { id: 4, name: 'Comms & Telegram', name_ar: 'قاعة الاتصالات وتليجرام', icon: '📡', accent_color: '#a855f7', soldier_count: 3 }
+  { id: 1, name: 'Executive Office', name_ar: 'مكتب الرئيس التنفيذي', icon: '👔', accent_color: '#087F70', employee_count: 2 },
+  { id: 2, name: 'Claims', name_ar: 'المطالبات', icon: '📋', accent_color: '#087F70', employee_count: 2 },
+  { id: 3, name: 'Medical Approvals', name_ar: 'الموافقات الطبية', icon: '🏥', accent_color: '#10B981', employee_count: 2 },
+  { id: 4, name: 'Call Center', name_ar: 'مركز الاتصال', icon: '📞', accent_color: '#06b6d4', employee_count: 2 },
+  { id: 5, name: 'Software Engineering', name_ar: 'هندسة البرمجيات', icon: '💻', accent_color: '#22c55e', employee_count: 3 },
+  { id: 6, name: 'Medicard', name_ar: 'ميديكارد', icon: '💳', accent_color: '#ec4899', employee_count: 2 },
 ];
 
-const DEMO_SOLDIERS = [
-  { id: 1, name: 'Leader', rank: 'General', role: 'Field Commander', provider: 'openai', model: 'gpt-4o-mini', is_leader: true, hall_id: 1, status: 'working' },
-  { id: 2, name: 'Strategist', rank: 'Colonel', role: 'Mission Planner', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 1, status: 'working' },
-  { id: 3, name: 'Auditor', rank: 'Major', role: 'Cross-Model Verifier', provider: 'gemini', model: 'gemini-2.5', is_leader: false, hall_id: 1, status: 'working' },
-  { id: 4, name: 'Researcher', rank: 'Captain', role: 'OSINT & Intel', provider: 'gemini', model: 'gemini-2.0-flash', is_leader: false, hall_id: 2, status: 'working' },
-  { id: 5, name: 'Analyst', rank: 'Captain', role: 'Data & Market Intel', provider: 'deepseek', model: 'deepseek-chat', is_leader: false, hall_id: 2, status: 'working' },
-  { id: 6, name: 'Archivist', rank: 'Lieutenant', role: 'Unified Memory FTS5', provider: 'groq', model: 'llama-3.3-70b', is_leader: false, hall_id: 2, status: 'working' },
-  { id: 7, name: 'Architect', rank: 'Major', role: 'Backend & APIs', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 3, status: 'working' },
-  { id: 8, name: 'Builder', rank: 'Captain', role: 'Frontend 3D & UI', provider: 'openai', model: 'gpt-4o', is_leader: false, hall_id: 3, status: 'working' },
-  { id: 9, name: 'Sentinel', rank: 'Sergeant', role: 'Security & QA', provider: 'openrouter', model: 'auto', is_leader: false, hall_id: 3, status: 'working' },
-  { id: 10, name: 'Writer', rank: 'Captain', role: 'Comms & Copy', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 4, status: 'working' },
-  { id: 11, name: 'TelegramHub', rank: 'Lieutenant', role: 'Group Bot Coordinator', provider: 'groq', model: 'llama-3.3-70b', is_leader: false, hall_id: 4, status: 'working' },
-  { id: 12, name: 'Dispatcher', rank: 'Sergeant', role: 'Quota Relay Ops', provider: 'deepseek', model: 'deepseek-chat', is_leader: false, hall_id: 4, status: 'working' }
+const DEMO_EMPLOYEES = [
+  { id: 1, name: 'Elmistro', job_title: 'CEO', rank: 'CEO', role: 'Executive leadership', is_leader: true, hall_id: 1, status: 'working', employee_type: 'human' },
+  { id: 2, name: 'Layla Farouk', job_title: 'Chief of Staff', rank: 'Director', role: 'Executive operations', is_leader: false, hall_id: 1, status: 'working', employee_type: 'simulated' },
+  { id: 3, name: 'Sara Hassan', job_title: 'Claims Manager', rank: 'Manager', role: 'Claims processing', is_leader: false, hall_id: 2, status: 'working', employee_type: 'simulated' },
+  { id: 4, name: 'Karim Adel', job_title: 'Claims Analyst', rank: 'Analyst', role: 'Claims review', is_leader: false, hall_id: 2, status: 'idle', employee_type: 'simulated' },
+  { id: 5, name: 'Dr. Nour Amin', job_title: 'Medical Director', rank: 'Director', role: 'Medical approvals', is_leader: false, hall_id: 3, status: 'working', employee_type: 'simulated' },
+  { id: 6, name: 'Hana Soliman', job_title: 'Authorization Specialist', rank: 'Specialist', role: 'Prior auth', is_leader: false, hall_id: 3, status: 'working', employee_type: 'simulated' },
+  { id: 7, name: 'Youssef Magdy', job_title: 'Call Center Lead', rank: 'Lead', role: 'Inbound support', is_leader: false, hall_id: 4, status: 'working', employee_type: 'simulated' },
+  { id: 8, name: 'Mariam Tarek', job_title: 'Customer Agent', rank: 'Agent', role: 'Phone support', is_leader: false, hall_id: 4, status: 'idle', employee_type: 'simulated' },
+  { id: 9, name: 'Omar Nabil', job_title: 'Senior Software Engineer', rank: 'Engineer', role: 'Platform engineering', is_leader: false, hall_id: 5, status: 'working', employee_type: 'simulated' },
+  { id: 10, name: 'Dina Mostafa', job_title: 'QA Engineer', rank: 'Engineer', role: 'Quality assurance', is_leader: false, hall_id: 5, status: 'working', employee_type: 'simulated' },
+  { id: 11, name: 'Tamer Fouad', job_title: '3D Experience Lead', rank: 'Lead', role: 'Virtual HQ visuals', is_leader: false, hall_id: 5, status: 'working', employee_type: 'simulated' },
+  { id: 12, name: 'Rana Khalil', job_title: 'Medicard Program Manager', rank: 'Manager', role: 'Medicard operations', is_leader: false, hall_id: 6, status: 'working', employee_type: 'simulated' },
 ];
 
 function bootLive3DShowcase() {
   halls = DEMO_HALLS;
-  agents = DEMO_SOLDIERS;
-  document.getElementById('topLeader').textContent = '⭐ General Leader (3D Showcase)';
-  document.getElementById('topDbStats').textContent = '🪖 12 Soldiers · 4 Halls · LIVE 3D';
-  document.getElementById('officeSubtitle').textContent = '12 soldiers active across 4 divisions';
+  agents = DEMO_EMPLOYEES;
+  document.getElementById('topLeader').textContent = '👔 Elmistro (Showcase)';
+  document.getElementById('topDbStats').textContent = '🏢 12 Employees · 6 Departments · 3D HQ';
+  document.getElementById('officeSubtitle').textContent = 'Demo headquarters — backend offline, local 3D preview only';
   const tabs = document.getElementById('hallTabs');
   if (tabs) {
-    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل القاعدة (12)</button>`;
+    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل المقر (12)</button>`;
     tabs.innerHTML = allBtn + halls.map(h => `
       <button class="btn ${String(activeHallId) === String(h.id) ? '' : 'ghost'}"
               style="${String(activeHallId) === String(h.id) ? `background:${h.accent_color};color:#052e16` : ''}"
-              onclick="selectHall(${h.id})">${h.icon} ${h.name_ar} (${h.soldier_count})</button>
+              onclick="selectHall(${h.id})">${h.icon} ${h.name_ar} (${h.employee_count ?? 0})</button>
     `).join('');
   }
-  if (window.Army3D) {
-    const visible = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
-    window.Army3D.syncSoldiers(visible);
-    setTimeout(() => window.Army3D.triggerSalute(null, 'أمرك يا فندم! 🫡'), 1200);
-  }
+  syncHeadquarters3D();
+  scene3D().syncEmployees(agents);
+  setTimeout(() => scene3D().triggerGreeting(null, 'مرحباً بكم في Khusm AI 👋'), 1200);
+}
+
+async function loadAppConfig() {
+  try {
+    appConfig = await api('/api/app-config');
+    const pill = document.getElementById('demoModePill');
+    if (pill) {
+      pill.textContent = appConfig.demo_mode ? '● DEMO MODE' : '● LIVE';
+      pill.title = appConfig.integrations_enabled ? 'Integrations enabled' : 'Integrations disabled';
+    }
+  } catch (_) { /* offline showcase */ }
 }
 
 async function loadSkills() {
@@ -728,7 +839,83 @@ async function toggleSkill(id, enabled) { await api(`/api/skills/${id}`, 'PUT', 
 async function delSkill(id) { await api(`/api/skills/${id}`, 'DELETE'); loadSkills(); }
 
 let loadAllRetryTimer = null;
-const _LOADERS = [loadCommander, loadProviders, loadStats, loadAgents, loadEmployees, loadMemory, loadSkills, loadTasks, loadApprovals, loadLogs, loadUsage, loadTgHub, loadConnections, loadHalls];
+async function loadSettings() {
+  try {
+    const s = await api('/api/company-settings');
+    if (document.getElementById('set-company')) document.getElementById('set-company').value = s.company_name || '';
+    if (document.getElementById('set-ceo')) document.getElementById('set-ceo').value = s.ceo_name || '';
+    if (document.getElementById('set-quality')) document.getElementById('set-quality').value = s.graphics_quality || 'high';
+    if (document.getElementById('set-time-mode')) document.getElementById('set-time-mode').value = s.office_time_mode || 'realtime';
+    if (document.getElementById('set-time-speed')) document.getElementById('set-time-speed').value = s.office_time_speed ?? 4;
+    if (document.getElementById('set-time-offset')) document.getElementById('set-time-offset').value = s.office_time_offset_sec ?? 0;
+    applyGraphicsQuality();
+  } catch (_) {}
+}
+
+async function saveCompanySettings() {
+  await api('/api/company-settings', 'PUT', {
+    company_name: document.getElementById('set-company')?.value.trim(),
+    ceo_name: document.getElementById('set-ceo')?.value.trim(),
+    graphics_quality: document.getElementById('set-quality')?.value,
+    office_time_mode: document.getElementById('set-time-mode')?.value,
+    office_time_speed: Number(document.getElementById('set-time-speed')?.value || 4),
+    office_time_offset_sec: Number(document.getElementById('set-time-offset')?.value || 0),
+  });
+  applyGraphicsQuality();
+  tickOfficeClock();
+  loadAppConfig();
+}
+
+function applyGraphicsQuality() {
+  const q = document.getElementById('set-quality')?.value || 'high';
+  scene3D().setQuality(q);
+}
+
+async function tickOfficeClock() {
+  try {
+    const t = await api('/api/office-time');
+    const el = document.getElementById('officeClock');
+    const prev = document.getElementById('set-clock-preview');
+    const line = `${t.display} · ${t.mode}${t.is_work_hours ? ' · work hours' : ''}`;
+    if (el) el.textContent = line;
+    if (prev) prev.textContent = line;
+  } catch (_) {}
+}
+
+async function openEmployeeProfile(id) {
+  if (!agents.length) try { agents = await api('/api/agents'); } catch (e) {}
+  const a = agents.find(x => x.id === id);
+  if (!a) return;
+  const tasks = await api('/api/tasks').catch(() => []);
+  const mine = tasks.filter(t => t.assignee_agent_id === id).slice(0, 8);
+  const drawer = document.getElementById('employeeDrawer');
+  const body = document.getElementById('employeeDrawerBody');
+  body.innerHTML = `
+    <h2>${esc(a.name)}</h2>
+    <div class="muted">${esc(a.job_title || a.rank || '')} · ${esc(a.employee_type || 'simulated')}</div>
+    <p style="font-size:13px">${esc(a.role || '')}</p>
+    <p><span class="chip">${a.status === 'working' ? '🟢 Active' : '⚪ Available'}</span></p>
+    <h3 style="font-size:14px;margin:12px 0 6px">Assigned tasks</h3>
+    ${mine.length ? mine.map(t => `<div class="mem-item"><b>${esc(t.title)}</b><div class="muted">${esc(t.status)}</div></div>`).join('') : '<div class="muted">No tasks assigned.</div>'}
+    <div class="row" style="margin-top:12px">
+      <button class="btn" onclick="scene3D().followEmployee(${a.id})">Follow in 3D</button>
+      <button class="btn ghost" onclick="openAgentModal(${a.id})">Edit</button>
+    </div>
+  `;
+  drawer.classList.add('open');
+  drawer.setAttribute('aria-hidden', 'false');
+  scene3D().followEmployee(a.id);
+}
+
+function closeEmployeeDrawer() {
+  const drawer = document.getElementById('employeeDrawer');
+  drawer.classList.remove('open');
+  drawer.setAttribute('aria-hidden', 'true');
+}
+
+window.openEmployeeProfile = openEmployeeProfile;
+
+const _LOADERS = [loadAppConfig, loadCommander, loadProviders, loadStats, loadAgents, loadEmployees, loadMemory, loadSkills, loadTasks, loadApprovals, loadLogs, loadUsage, loadTgHub, loadConnections, loadHalls, loadSettings];
 async function loadAll(only = null) {
   // Load sections in small batches so the free Render instance never gets
   // 13 heavy requests at once (a burst can stall it past the 5s health
@@ -742,7 +929,7 @@ async function loadAll(only = null) {
     if (i + 5 < list.length) await new Promise(res => setTimeout(res, 400));
   }
   if (!only && failed.length === list.length) {
-    console.warn('Backend offline — booting Live 3D Military Base Showcase');
+    console.warn('Backend offline — booting Khusm HQ 3D showcase');
     bootLive3DShowcase();
     return;
   }
@@ -754,3 +941,5 @@ async function loadAll(only = null) {
 
 loadAll();
 setInterval(() => { loadStats(); loadLogs(); loadEmployees(); loadGroupFeed(); }, 30000);
+setInterval(tickOfficeClock, 15000);
+tickOfficeClock();

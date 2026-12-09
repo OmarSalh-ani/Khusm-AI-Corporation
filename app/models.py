@@ -4,10 +4,15 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 
+TASK_STATUS_RE = "^(backlog|new|in_progress|waiting_for_review|blocked|completed|cancelled)$"
+
+
 class AgentCreate(BaseModel):
     name: str
     role: str = "assistant"
-    provider: str = "telegram"
+    job_title: str = ""
+    employee_type: str = "simulated"
+    provider: str = "demo"
     model: str = ""
     api_key: str = ""
     system_prompt: str = ""
@@ -24,6 +29,9 @@ class AgentCreate(BaseModel):
 class AgentUpdate(BaseModel):
     name: Optional[str] = None
     role: Optional[str] = None
+    job_title: Optional[str] = None
+    employee_type: Optional[str] = None
+    appearance_json: Optional[str] = None
     provider: Optional[str] = None
     model: Optional[str] = None
     api_key: Optional[str] = None
@@ -92,19 +100,46 @@ class TaskCreate(BaseModel):
     title: str
     description: str = ""
     assignee_agent_id: Optional[int] = None
-    status: str = "waiting"
+    status: str = Field(default="backlog", pattern=TASK_STATUS_RE)
+    priority: str = "normal"
+    due_date: str = ""
+    department: str = ""
+    project: str = ""
+    required_deliverable: str = ""
 
 
 class TaskStatus(BaseModel):
-    status: str = Field(pattern="^(waiting|working|done|failed)$")
+    status: str = Field(pattern=TASK_STATUS_RE)
 
 
 class TaskUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
-    status: Optional[str] = Field(default=None, pattern="^(waiting|working|done|failed)$")
+    status: Optional[str] = Field(default=None, pattern=TASK_STATUS_RE)
     assignee_agent_id: Optional[int] = None
     result: Optional[str] = None
+    priority: Optional[str] = None
+    due_date: Optional[str] = None
+    department: Optional[str] = None
+    project: Optional[str] = None
+    required_deliverable: Optional[str] = None
+
+
+class TaskHandoverCreate(BaseModel):
+    to_agent_id: int
+    delivered_output: str = ""
+    next_action: str = ""
+
+
+class CompanySettingsUpdate(BaseModel):
+    company_name: Optional[str] = None
+    ceo_name: Optional[str] = None
+    logo_url: Optional[str] = None
+    timezone: Optional[str] = None
+    office_time_mode: Optional[str] = None
+    office_time_offset_sec: Optional[int] = None
+    office_time_speed: Optional[float] = None
+    graphics_quality: Optional[str] = None
 
 
 class TelegramSendRequest(BaseModel):

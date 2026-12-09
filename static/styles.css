@@ -1,15 +1,16 @@
 :root {
   --bg: #070b0f;
   --bg2: #0d141b;
-  --card: rgba(16, 26, 22, 0.78);
-  --card-solid: #111c19;
-  --card2: rgba(24, 40, 34, 0.72);
-  --border: rgba(34, 197, 94, 0.22);
-  --text: #f1f5f9;
+  --card: rgba(16, 26, 30, 0.82);
+  --card-solid: #0f1c22;
+  --card2: rgba(16, 40, 48, 0.72);
+  --border: rgba(8, 127, 112, 0.28);
+  --text: #f7f8f5;
   --muted: #94a3b8;
-  --accent: #22c55e;
-  --accent2: #f59e0b;
-  --green: #22c55e;
+  --accent: #087f70;
+  --accent2: #10b981;
+  --navy: #10283f;
+  --green: #10b981;
   --amber: #f59e0b;
   --red: #ef4444;
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
@@ -32,7 +33,7 @@
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Cairo", "Segoe UI", system-ui, -apple-system, sans-serif;
   background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.08), transparent 40%),
               radial-gradient(circle at bottom left, rgba(129, 140, 248, 0.08), transparent 40%),
               var(--bg);
@@ -156,36 +157,67 @@ label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px;
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
 .muted { color: var(--muted); font-size: 12px; }
 
-/* 3D Military Base Stage — Full-Scale Tactical Viewport */
+/* Khusm HQ — primary 3D viewport */
 .army3d-stage {
   position: relative;
   width: 100%;
-  height: 68vh;
-  min-height: 480px;
+  height: min(78vh, 920px);
+  min-height: 520px;
   border-radius: 16px;
   overflow: hidden;
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  background: radial-gradient(circle at 50% 20%, #102a22, #05080d 78%);
-  box-shadow: 0 0 40px rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(8, 127, 112, 0.45);
+  background: radial-gradient(circle at 50% 12%, #dce7ed, #9fb8c8 55%, #10283f 100%);
+  box-shadow: 0 0 48px rgba(8, 127, 112, 0.18);
+}
+.army3d-stage.is-fullscreen {
+  position: fixed; inset: 0; z-index: 9999; height: 100vh; min-height: 100vh;
+  border-radius: 0; border: none;
 }
 .army3d-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.hq-diagnostics {
+  position: absolute; top: 10px; inset-inline-start: 12px; z-index: 4;
+  font-size: 11px; font-weight: 700; padding: 6px 10px; border-radius: 8px;
+  background: rgba(16, 40, 63, 0.82); color: #e2f3ef; border: 1px solid rgba(8, 127, 112, 0.45);
+  pointer-events: none;
+}
+.office-clock {
+  position: absolute; top: 10px; inset-inline-end: 12px; z-index: 4;
+  font-size: 11px; font-weight: 700; padding: 6px 10px; border-radius: 8px;
+  background: rgba(16, 40, 63, 0.82); color: #f7f8f5; border: 1px solid rgba(8, 127, 112, 0.35);
+  pointer-events: none;
+}
+.kanban-wide { overflow-x: auto; flex-wrap: nowrap; }
+.employee-drawer {
+  position: fixed; inset-block: 0; inset-inline-end: 0; width: min(380px, 92vw);
+  background: var(--card-solid); border-inline-start: 1px solid var(--border);
+  box-shadow: var(--shadow); z-index: 10000; transform: translateX(110%);
+  transition: transform 0.22s ease; padding: 16px; overflow-y: auto;
+}
+[dir="rtl"] .employee-drawer { transform: translateX(-110%); }
+.employee-drawer.open { transform: translateX(0) !important; }
+.employee-drawer h2 { margin: 0 0 10px; font-size: 17px; }
+.employee-label,
 .soldier-label {
   position: absolute; top: 0; left: 0; pointer-events: auto; cursor: pointer;
   text-align: center; user-select: none;
 }
+.employee-label .s-name,
 .soldier-label .s-name {
-  background: rgba(7, 11, 15, 0.82); border: 1px solid rgba(34, 197, 94, 0.45);
+  background: rgba(16, 40, 63, 0.88); border: 1px solid rgba(8, 127, 112, 0.55);
   color: #e2e8f0; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px;
   white-space: nowrap;
 }
+.greet-bubble,
 .salute-bubble {
   opacity: 0; transform: translateY(6px) scale(0.9); transition: all 0.2s ease;
-  background: linear-gradient(135deg, #f59e0b, #eab308); color: #1c1917;
+  background: linear-gradient(135deg, #087f70, #10b981); color: #f7f8f5;
   font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 99px;
   margin-bottom: 4px; box-shadow: 0 4px 14px rgba(245, 158, 11, 0.45);
   white-space: nowrap;
 }
+.greet-bubble.show,
 .salute-bubble.show { opacity: 1; transform: translateY(0) scale(1); }
+.ceo-bar,
 .commander-bar {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 12px 14px; border-radius: 12px; margin-bottom: 14px;

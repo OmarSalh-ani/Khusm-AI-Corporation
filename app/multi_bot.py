@@ -250,7 +250,7 @@ def _record_inbound(agent_id, bot_username, chat_id, sender_name, text):
         if not text.startswith("/"):
             cur = conn.execute(
                 "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
-                (text[:120], f"Order via @{bot_username}", "working", agent_id),
+                (text[:120], f"Order via @{bot_username}", "in_progress", agent_id),
             )
             task_id = cur.lastrowid
     return task_id
@@ -622,6 +622,10 @@ async def start_all_bots():
     the first available bot polls instead (acting as leader) — the
     system never starts zero pollers while bots exist.
     """
+    from app.demo_mode import integrations_enabled
+
+    if not integrations_enabled():
+        return
     await asyncio.sleep(3)
     bots = await asyncio.to_thread(_discover_bots)
     await asyncio.to_thread(refresh_agent_summary)

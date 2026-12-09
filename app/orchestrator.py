@@ -122,7 +122,7 @@ async def run_turn(
         with db.connect() as conn:
             cur = conn.execute(
                 "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
-                (subtask.strip()[:120], f"Delegated by {agent['name']}", "working", spec["id"]),
+                (subtask.strip()[:120], f"Delegated by {agent['name']}", "in_progress", spec["id"]),
             )
             task_id = cur.lastrowid
             spec_full = _load_agent(conn, spec["id"])
