@@ -3,11 +3,23 @@ let agents = [];
 let providers = [];
 let halls = [];
 let activeHallId = 'all';
+let appConfig = { demo_mode: true, integrations_enabled: false };
+
+function scene3D() {
+  return window.Khusm3D || window.Army3D || { syncSoldiers() {}, triggerSalute() {}, setCommanderAvatar() {}, setHallTheme() {}, focusCamera() {} };
+}
+
+function toggleHqFullscreen() {
+  const stage = document.getElementById('army3dStage');
+  if (!stage) return;
+  stage.classList.toggle('is-fullscreen');
+  window.dispatchEvent(new Event('resize'));
+}
 
 const I18N = {
   ar: {
-    brandTitle: 'المكتب الموحد', brandSub: 'قاعدة بيانات واحدة • ميموري موحد',
-    navOverview: 'مركز القيادة', navAgents: 'الوكلاء والهيكل', navEmployees: 'الموظفين', navMemory: 'الميموري الموحد',
+    brandTitle: 'Khusm AI Corporation', brandSub: 'المقر الافتراضي • قاعدة بيانات واحدة',
+    navOverview: 'المقر الرئيسي 3D', navAgents: 'الموظفون والوكلاء', navEmployees: 'الموظفين', navMemory: 'المعرفة المؤسسية',
     navKanban: 'لوحة المهام', navApprovals: 'الموافقات', navLogs: 'السجلات والاستهلاك',
     theme: 'المظهر', refresh: 'تحديث', office2d: 'المكتب الحي 2D',
     chatTitle: 'محادثة مع الريس (بالميموري الموحد)', verifyLabel: 'تحقق متقاطع', send: 'إرسال',
@@ -18,8 +30,8 @@ const I18N = {
     leader: '👑 الريس', makeLeader: 'عيّن ريس', edit: 'تعديل', del: 'حذف'
   },
   en: {
-    brandTitle: 'Unified Office', brandSub: 'Single DB • Unified Memory',
-    navOverview: 'Command Center', navAgents: 'Agents & Org', navEmployees: 'Employees', navMemory: 'Unified Memory',
+    brandTitle: 'Khusm AI Corporation', brandSub: 'Virtual HQ • Single SQLite DB',
+    navOverview: 'Headquarters 3D', navAgents: 'Employees & Agents', navEmployees: 'Employees', navMemory: 'Corporate Memory',
     navKanban: 'Attention Board', navApprovals: 'Approvals', navLogs: 'Logs & Usage',
     theme: 'Theme', refresh: 'Refresh', office2d: '2D Live Office',
     chatTitle: 'Chat with Leader (Unified Memory)', verifyLabel: 'Cross-Verify', send: 'Send',
@@ -103,7 +115,7 @@ async function loadCommander() {
   const box = document.getElementById('commanderAvatarBox');
   if (c.avatar_url) {
     box.innerHTML = `<img src="${esc(c.avatar_url)}?t=${Date.now()}" style="width:100%;height:100%;object-fit:cover">`;
-    if (window.Army3D) window.Army3D.setCommanderAvatar(c.avatar_url);
+    if (c.avatar_url) scene3D().setCommanderAvatar(c.avatar_url);
   }
 }
 
@@ -114,7 +126,7 @@ async function uploadCommanderPhoto(input) {
   reader.onload = async () => {
     await api('/api/commander/avatar', 'POST', { data_url: reader.result });
     await loadCommander();
-    if (window.Army3D) window.Army3D.triggerSalute(null, 'تحية للقائد الأعلى! 🫡');
+    scene3D().triggerSalute(null, 'Welcome to Khusm AI Corporation 👋');
   };
   reader.readAsDataURL(file);
 }
@@ -141,9 +153,9 @@ function selectHall(id) {
   activeHallId = id;
   const h = halls.find(x => String(x.id) === String(id));
   const filtered = id === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(id));
-  if (window.Army3D) {
-    window.Army3D.setHallTheme(h ? h.accent_color : '#22c55e');
-    window.Army3D.syncSoldiers(filtered);
+  {
+    scene3D().setHallTheme(h ? h.accent_color : '#087F70');
+    scene3D().syncSoldiers(filtered);
   }
   loadHalls();
 }
@@ -162,7 +174,7 @@ async function loadAgents() {
   document.getElementById('officeSubtitle').textContent = `${agents.length} soldiers on duty`;
 
   const visibleSoldiers = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
-  if (window.Army3D) window.Army3D.syncSoldiers(visibleSoldiers);
+  scene3D().syncSoldiers(visibleSoldiers);
 
   const tgBotAgent = document.getElementById('tg-bot-agent');
   if (tgBotAgent) {
@@ -405,7 +417,7 @@ async function addTask() {
   const assignee = document.getElementById('t-assignee').value;
   await api('/api/tasks', 'POST', { title, assignee_agent_id: assignee ? Number(assignee) : null });
   document.getElementById('t-title').value = '';
-  if (window.Army3D) window.Army3D.triggerSalute(assignee ? [Number(assignee)] : null, 'تم استلام المهمة! 🫡');
+  scene3D().triggerSalute(assignee ? [Number(assignee)] : null, 'Task received ✓');
   loadTasks();
   loadStats();
 }
@@ -458,7 +470,7 @@ async function addApproval() {
 
 async function decide(id, action) {
   await api(`/api/approvals/${id}/${action}`, 'POST');
-  if (action === 'approve' && window.Army3D) window.Army3D.triggerSalute(null, 'تمت الموافقة يا فندم! 🫡');
+  if (action === 'approve') scene3D().triggerSalute(null, 'Approval recorded ✓');
   loadApprovals(); loadStats();
 }
 
@@ -472,7 +484,7 @@ async function sendChat() {
   const box = document.getElementById('chatLog');
   box.innerHTML += `<div class="msg user"><b>You:</b> ${esc(message)}</div>`;
   const r = await api('/api/chat', 'POST', { message, verify });
-  if (window.Army3D) window.Army3D.triggerSalute(r.salute_agents || null, 'أمرك يا فندم! 🫡');
+  scene3D().triggerSalute(r.salute_agents || null, 'Acknowledged ✓');
   let extra = '';
   if (r.failover_used) extra += `\n⚠️ Quota Relay used (${r.provider}/${r.model})`;
   if (r.handoffs && r.handoffs.length) extra += r.handoffs.map(h => `\n↪️ [${h.agent}]: ${h.reply}`).join('');
@@ -649,47 +661,58 @@ async function verifyConn(id) {
 async function delConn(id) { await api(`/api/connections/${id}`, 'DELETE'); loadConnections(); }
 
 const DEMO_HALLS = [
-  { id: 1, name: 'HQ Command', name_ar: 'قاعة القيادة العليا', icon: '⭐', accent_color: '#f59e0b', soldier_count: 3 },
-  { id: 2, name: 'Intel & Research', name_ar: 'قاعة الاستخبارات والبحث', icon: '🛰️', accent_color: '#06b6d4', soldier_count: 3 },
-  { id: 3, name: 'Dev & Ops', name_ar: 'قاعة العمليات والتطوير', icon: '⚙️', accent_color: '#22c55e', soldier_count: 3 },
-  { id: 4, name: 'Comms & Telegram', name_ar: 'قاعة الاتصالات وتليجرام', icon: '📡', accent_color: '#a855f7', soldier_count: 3 }
+  { id: 1, name: 'Executive Office', name_ar: 'مكتب الرئيس التنفيذي', icon: '👔', accent_color: '#087F70', soldier_count: 2 },
+  { id: 2, name: 'Claims', name_ar: 'المطالبات', icon: '📋', accent_color: '#087F70', soldier_count: 2 },
+  { id: 3, name: 'Medical Approvals', name_ar: 'الموافقات الطبية', icon: '🏥', accent_color: '#10B981', soldier_count: 2 },
+  { id: 4, name: 'Call Center', name_ar: 'مركز الاتصال', icon: '📞', accent_color: '#06b6d4', soldier_count: 2 },
+  { id: 5, name: 'Software Engineering', name_ar: 'هندسة البرمجيات', icon: '💻', accent_color: '#22c55e', soldier_count: 3 },
+  { id: 6, name: 'Medicard', name_ar: 'ميديكارد', icon: '💳', accent_color: '#ec4899', soldier_count: 2 },
 ];
 
 const DEMO_SOLDIERS = [
-  { id: 1, name: 'Leader', rank: 'General', role: 'Field Commander', provider: 'openai', model: 'gpt-4o-mini', is_leader: true, hall_id: 1, status: 'working' },
-  { id: 2, name: 'Strategist', rank: 'Colonel', role: 'Mission Planner', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 1, status: 'working' },
-  { id: 3, name: 'Auditor', rank: 'Major', role: 'Cross-Model Verifier', provider: 'gemini', model: 'gemini-2.5', is_leader: false, hall_id: 1, status: 'working' },
-  { id: 4, name: 'Researcher', rank: 'Captain', role: 'OSINT & Intel', provider: 'gemini', model: 'gemini-2.0-flash', is_leader: false, hall_id: 2, status: 'working' },
-  { id: 5, name: 'Analyst', rank: 'Captain', role: 'Data & Market Intel', provider: 'deepseek', model: 'deepseek-chat', is_leader: false, hall_id: 2, status: 'working' },
-  { id: 6, name: 'Archivist', rank: 'Lieutenant', role: 'Unified Memory FTS5', provider: 'groq', model: 'llama-3.3-70b', is_leader: false, hall_id: 2, status: 'working' },
-  { id: 7, name: 'Architect', rank: 'Major', role: 'Backend & APIs', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 3, status: 'working' },
-  { id: 8, name: 'Builder', rank: 'Captain', role: 'Frontend 3D & UI', provider: 'openai', model: 'gpt-4o', is_leader: false, hall_id: 3, status: 'working' },
-  { id: 9, name: 'Sentinel', rank: 'Sergeant', role: 'Security & QA', provider: 'openrouter', model: 'auto', is_leader: false, hall_id: 3, status: 'working' },
-  { id: 10, name: 'Writer', rank: 'Captain', role: 'Comms & Copy', provider: 'anthropic', model: 'claude-sonnet', is_leader: false, hall_id: 4, status: 'working' },
-  { id: 11, name: 'TelegramHub', rank: 'Lieutenant', role: 'Group Bot Coordinator', provider: 'groq', model: 'llama-3.3-70b', is_leader: false, hall_id: 4, status: 'working' },
-  { id: 12, name: 'Dispatcher', rank: 'Sergeant', role: 'Quota Relay Ops', provider: 'deepseek', model: 'deepseek-chat', is_leader: false, hall_id: 4, status: 'working' }
+  { id: 1, name: 'Elmistro', job_title: 'CEO', rank: 'CEO', role: 'Executive leadership', is_leader: true, hall_id: 1, status: 'working', employee_type: 'human' },
+  { id: 2, name: 'Layla Farouk', job_title: 'Chief of Staff', rank: 'Director', role: 'Executive operations', is_leader: false, hall_id: 1, status: 'working', employee_type: 'simulated' },
+  { id: 3, name: 'Sara Hassan', job_title: 'Claims Manager', rank: 'Manager', role: 'Claims processing', is_leader: false, hall_id: 2, status: 'working', employee_type: 'simulated' },
+  { id: 4, name: 'Karim Adel', job_title: 'Claims Analyst', rank: 'Analyst', role: 'Claims review', is_leader: false, hall_id: 2, status: 'idle', employee_type: 'simulated' },
+  { id: 5, name: 'Dr. Nour Amin', job_title: 'Medical Director', rank: 'Director', role: 'Medical approvals', is_leader: false, hall_id: 3, status: 'working', employee_type: 'simulated' },
+  { id: 6, name: 'Hana Soliman', job_title: 'Authorization Specialist', rank: 'Specialist', role: 'Prior auth', is_leader: false, hall_id: 3, status: 'working', employee_type: 'simulated' },
+  { id: 7, name: 'Youssef Magdy', job_title: 'Call Center Lead', rank: 'Lead', role: 'Inbound support', is_leader: false, hall_id: 4, status: 'working', employee_type: 'simulated' },
+  { id: 8, name: 'Mariam Tarek', job_title: 'Customer Agent', rank: 'Agent', role: 'Phone support', is_leader: false, hall_id: 4, status: 'idle', employee_type: 'simulated' },
+  { id: 9, name: 'Omar Nabil', job_title: 'Senior Software Engineer', rank: 'Engineer', role: 'Platform engineering', is_leader: false, hall_id: 5, status: 'working', employee_type: 'simulated' },
+  { id: 10, name: 'Dina Mostafa', job_title: 'QA Engineer', rank: 'Engineer', role: 'Quality assurance', is_leader: false, hall_id: 5, status: 'working', employee_type: 'simulated' },
+  { id: 11, name: 'Tamer Fouad', job_title: '3D Experience Lead', rank: 'Lead', role: 'Virtual HQ visuals', is_leader: false, hall_id: 5, status: 'working', employee_type: 'simulated' },
+  { id: 12, name: 'Rana Khalil', job_title: 'Medicard Program Manager', rank: 'Manager', role: 'Medicard operations', is_leader: false, hall_id: 6, status: 'working', employee_type: 'simulated' },
 ];
 
 function bootLive3DShowcase() {
   halls = DEMO_HALLS;
   agents = DEMO_SOLDIERS;
-  document.getElementById('topLeader').textContent = '⭐ General Leader (3D Showcase)';
-  document.getElementById('topDbStats').textContent = '🪖 12 Soldiers · 4 Halls · LIVE 3D';
-  document.getElementById('officeSubtitle').textContent = '12 soldiers active across 4 divisions';
+  document.getElementById('topLeader').textContent = '👔 Elmistro (Showcase)';
+  document.getElementById('topDbStats').textContent = '🏢 12 Employees · 6 Departments · 3D HQ';
+  document.getElementById('officeSubtitle').textContent = 'Demo headquarters — backend offline, local 3D preview only';
   const tabs = document.getElementById('hallTabs');
   if (tabs) {
-    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل القاعدة (12)</button>`;
+    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل المقر (12)</button>`;
     tabs.innerHTML = allBtn + halls.map(h => `
       <button class="btn ${String(activeHallId) === String(h.id) ? '' : 'ghost'}"
               style="${String(activeHallId) === String(h.id) ? `background:${h.accent_color};color:#052e16` : ''}"
               onclick="selectHall(${h.id})">${h.icon} ${h.name_ar} (${h.soldier_count})</button>
     `).join('');
   }
-  if (window.Army3D) {
-    const visible = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
-    window.Army3D.syncSoldiers(visible);
-    setTimeout(() => window.Army3D.triggerSalute(null, 'أمرك يا فندم! 🫡'), 1200);
-  }
+  const visible = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
+  scene3D().syncSoldiers(visible);
+  setTimeout(() => scene3D().triggerSalute(null, 'مرحباً بكم في Khusm AI 👋'), 1200);
+}
+
+async function loadAppConfig() {
+  try {
+    appConfig = await api('/api/app-config');
+    const pill = document.getElementById('demoModePill');
+    if (pill) {
+      pill.textContent = appConfig.demo_mode ? '● DEMO MODE' : '● LIVE';
+      pill.title = appConfig.integrations_enabled ? 'Integrations enabled' : 'Integrations disabled';
+    }
+  } catch (_) { /* offline showcase */ }
 }
 
 async function loadSkills() {
@@ -728,7 +751,7 @@ async function toggleSkill(id, enabled) { await api(`/api/skills/${id}`, 'PUT', 
 async function delSkill(id) { await api(`/api/skills/${id}`, 'DELETE'); loadSkills(); }
 
 let loadAllRetryTimer = null;
-const _LOADERS = [loadCommander, loadProviders, loadStats, loadAgents, loadEmployees, loadMemory, loadSkills, loadTasks, loadApprovals, loadLogs, loadUsage, loadTgHub, loadConnections, loadHalls];
+const _LOADERS = [loadAppConfig, loadCommander, loadProviders, loadStats, loadAgents, loadEmployees, loadMemory, loadSkills, loadTasks, loadApprovals, loadLogs, loadUsage, loadTgHub, loadConnections, loadHalls];
 async function loadAll(only = null) {
   // Load sections in small batches so the free Render instance never gets
   // 13 heavy requests at once (a burst can stall it past the 5s health
@@ -742,7 +765,7 @@ async function loadAll(only = null) {
     if (i + 5 < list.length) await new Promise(res => setTimeout(res, 400));
   }
   if (!only && failed.length === list.length) {
-    console.warn('Backend offline — booting Live 3D Military Base Showcase');
+    console.warn('Backend offline — booting Khusm HQ 3D showcase');
     bootLive3DShowcase();
     return;
   }

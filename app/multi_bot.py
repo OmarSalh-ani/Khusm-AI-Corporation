@@ -622,6 +622,10 @@ async def start_all_bots():
     the first available bot polls instead (acting as leader) — the
     system never starts zero pollers while bots exist.
     """
+    from app.demo_mode import integrations_enabled
+
+    if not integrations_enabled():
+        return
     await asyncio.sleep(3)
     bots = await asyncio.to_thread(_discover_bots)
     await asyncio.to_thread(refresh_agent_summary)

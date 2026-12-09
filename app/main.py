@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db, memory, multi_bot, orchestrator, skills_engine, telegram_hub
+from app import db, demo_mode, memory, multi_bot, orchestrator, skills_engine, telegram_hub
 from app.llm import SUPPORTED_PROVIDERS
 from app.models import (
     AgentCreate,
@@ -144,15 +144,18 @@ async def _telegram_inprocess_poller():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    task = asyncio.create_task(multi_bot.start_all_bots())
+    task = None
+    if demo_mode.integrations_enabled():
+        task = asyncio.create_task(multi_bot.start_all_bots())
     try:
         yield
     finally:
-        task.cancel()
-        multi_bot.stop_all_bots()
+        if task is not None:
+            task.cancel()
+            multi_bot.stop_all_bots()
 
 
-app = FastAPI(title="AI ARMY — Military Command Base", version="3.0.0", lifespan=lifespan)
+app = FastAPI(title="Khusm AI Corporation — Virtual Headquarters", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -170,7 +173,7 @@ UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 def get_commander():
     with db.connect() as conn:
         row = conn.execute("SELECT * FROM commander_profile WHERE id=1").fetchone()
-    return dict(row) if row else {"id": 1, "name": "القائد الأعلى", "title": "Supreme Commander", "avatar_url": ""}
+    return dict(row) if row else {"id": 1, "name": "Elmistro", "title": "Chief Executive Officer — Khusm AI Corporation", "avatar_url": ""}
 
 
 @app.put("/api/commander")
@@ -206,14 +209,45 @@ def health():
     # In-memory only: Render kills the instance when this check takes >5s,
     # and a Turso round-trip can exceed that on the starved free tier.
     summary = multi_bot.get_agent_summary()
-    bots = multi_bot.get_bots_status()
+    bots = multi_bot.get_bots_status() if demo_mode.integrations_enabled() else []
     return {
         "status": "ok",
+        "demo_mode": demo_mode.is_demo_mode(),
+        "integrations_enabled": demo_mode.integrations_enabled(),
         "agents": summary["agents"],
         "leader": summary["leader"],
         "bots_running": sum(1 for b in bots if b["running"]),
         "bots_total": len(bots),
     }
+
+
+@app.get("/api/app-config")
+def app_config():
+    """Public runtime flags for the dashboard (no secrets)."""
+    cfg = demo_mode.app_config_payload()
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM company_settings WHERE id=1").fetchone()
+    if row:
+        cfg["company_name"] = row["company_name"]
+        cfg["ceo_name"] = row["ceo_name"]
+        cfg["timezone"] = row["timezone"]
+        cfg["logo_url"] = row["logo_url"]
+    return cfg
+
+
+@app.get("/api/company-settings")
+def get_company_settings():
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM company_settings WHERE id=1").fetchone()
+    return dict(row) if row else {}
+
+
+def _require_integrations():
+    if not demo_mode.integrations_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="External integrations are disabled in Demo Mode. Set INTEGRATIONS_ENABLED=true and KHUSM_DEMO_MODE=false to enable.",
+        )
 
 
 @app.get("/api/bots/status")
@@ -520,6 +554,7 @@ async def dispatch_task(task_id: int):
     """Send a task to the Telegram control group via the assignee's bot, then
     execute it in the background (orchestrator) — the result is posted back
     to the group and the task is marked done/failed with the result stored."""
+    _require_integrations()
     with db.connect() as conn:
         row = conn.execute(
             "SELECT t.*, a.name AS assignee_name, a.telegram_bot_token, a.telegram_username "
@@ -701,6 +736,7 @@ def list_tg_accounts():
 
 @app.post("/api/telegram-hub/accounts", status_code=201)
 def create_tg_account(payload: TelegramAccountCreate):
+    _require_integrations()
     with db.connect() as conn:
         try:
             cur = conn.execute(
@@ -735,6 +771,7 @@ def list_tg_bots():
 
 @app.post("/api/telegram-hub/bots", status_code=201)
 def create_tg_bot(payload: TelegramBotCreate):
+    _require_integrations()
     with db.connect() as conn:
         cur = conn.execute(
             "INSERT INTO telegram_bots (account_id, agent_id, name, username, encrypted_token, group_chat_id, auto_reply) "
@@ -754,6 +791,7 @@ def create_tg_bot(payload: TelegramBotCreate):
 
 @app.post("/api/telegram-hub/bots/{bot_id}/verify")
 async def verify_tg_bot(bot_id: int):
+    _require_integrations()
     with db.connect() as conn:
         row = conn.execute("SELECT * FROM telegram_bots WHERE id=?", (bot_id,)).fetchone()
     if not row:
@@ -798,6 +836,7 @@ def list_group_messages(limit: int = 50):
 async def send_group_message(payload: TelegramSendRequest):
     """Send a message to the control group via one agent's bot, and record it
     in the group feed."""
+    _require_integrations()
     text = (payload.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Message text is required")
@@ -857,6 +896,7 @@ def create_connection(payload: ToolConnectionCreate):
 
 @app.post("/api/connections/{conn_id}/verify")
 async def verify_connection(conn_id: int):
+    _require_integrations()
     with db.connect() as conn:
         row = conn.execute("SELECT * FROM tool_connections WHERE id=?", (conn_id,)).fetchone()
     if not row:

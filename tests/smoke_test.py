@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db import connect, init_db, make_leader, row_to_dict
+from app.demo_mode import integrations_enabled, is_demo_mode
 from app.llm import demo_reply
 from app.telegram_bot import route_message
 
@@ -26,6 +27,8 @@ def test_single_leader():
 def test_demo_mode():
     r = demo_reply("Writer", "Writer", "hello")
     assert "DEMO MODE" in r["content"]
+    assert is_demo_mode() is True
+    assert integrations_enabled() is False
 
 
 def test_routing():
