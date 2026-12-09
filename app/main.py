@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db, memory, multi_bot, orchestrator, telegram_hub
+from app import db, memory, multi_bot, orchestrator, skills_engine, telegram_hub
 from app.llm import SUPPORTED_PROVIDERS
 from app.models import (
     AgentCreate,
@@ -351,6 +351,44 @@ def brain_summary():
 @app.get("/api/brain/nodes")
 def brain_nodes():
     return memory.get_brain_nodes()
+
+
+# ---- Skills & Playbooks Brain (Turso #3) ----
+@app.get("/api/skills")
+def get_skills():
+    return skills_engine.list_skills()
+
+
+@app.post("/api/skills", status_code=201)
+def create_skill(payload: dict):
+    name = (payload.get("name") or "").strip()
+    instructions = (payload.get("instructions") or "").strip()
+    if not name or not instructions:
+        raise HTTPException(status_code=400, detail="name and instructions are required")
+    try:
+        return skills_engine.add_skill(
+            name=name,
+            instructions=instructions,
+            category=payload.get("category", "general"),
+            triggers=payload.get("triggers", ""),
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.put("/api/skills/{skill_id}")
+def edit_skill(skill_id: int, payload: dict):
+    res = skills_engine.update_skill(skill_id, **payload)
+    if not res:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return res
+
+
+@app.delete("/api/skills/{skill_id}")
+def remove_skill(skill_id: int):
+    if not skills_engine.delete_skill(skill_id):
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return {"deleted": skill_id}
 
 
 @app.get("/api/memory")

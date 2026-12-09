@@ -22,6 +22,7 @@
     <button class="nav-btn" data-view="tghub">📡 <span data-i18n="navTgHub">تليجرام بوت هاب</span></button>
     <button class="nav-btn" data-view="connections">🔐 <span data-i18n="navConnections">تسجيل دخول الأدوات</span></button>
     <button class="nav-btn" data-view="memory">🧠 <span data-i18n="navMemory">خزنة الاستخبارات</span></button>
+    <button class="nav-btn" data-view="skills">⚡ <span data-i18n="navSkills">المهارات (Skills)</span></button>
     <button class="nav-btn" data-view="kanban">🎯 <span data-i18n="navKanban">لوحة العمليات</span></button>
     <button class="nav-btn" data-view="approvals">✅ <span data-i18n="navApprovals">تصاريح القيادة</span> <span id="navPendingBadge" class="nav-badge" style="display:none">0</span></button>
     <button class="nav-btn" data-view="logs">📜 <span data-i18n="navLogs">السجلات واللوجستيات</span></button>
@@ -182,6 +183,23 @@
             </div>
           </div>
           <div id="memoryList"></div>
+        </div>
+      </section>
+
+      <!-- 3.5 SKILLS VAULT (BRAIN 3) -->
+      <section class="view" id="view-skills">
+        <div class="card">
+          <h2>⚡ عقل المهارات والـ Skills (Turso Brain #3)</h2>
+          <div class="row" style="margin-bottom:8px">
+            <input id="sk-name" style="flex:1" placeholder="اسم المهارة (مثلاً: Sales Pitch)">
+            <input id="sk-triggers" style="flex:1" placeholder="كلمات التشغيل بفاصلة (مبيعات,عرض,سعر)">
+            <input id="sk-cat" style="width:140px" placeholder="category (sales)">
+          </div>
+          <div class="row" style="margin-bottom:12px">
+            <textarea id="sk-inst" rows="2" style="flex:1" placeholder="خطوات التنفيذ (SOP / SKILL.md instructions)..."></textarea>
+            <button class="btn ok" onclick="addSkillItem()">＋ إضافة مهارة</button>
+          </div>
+          <div id="skillsList"></div>
         </div>
       </section>
 

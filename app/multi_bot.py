@@ -16,7 +16,7 @@ from typing import Dict, List
 
 import httpx
 
-from app import db, memory
+from app import db, memory, skills_engine
 
 _BOT_STATUS: Dict[str, dict] = {}
 _BOT_TASKS: List[asyncio.Task] = []
@@ -159,6 +159,14 @@ async def _poll_single_bot(bot_cfg: dict):
                             json={"chat_id": chat_id, "text": f"🫡 @{status['username']} ({bot_cfg['agent_name']}) — LIVE!"},
                         )
                         continue
+                    if text.startswith("/skills"):
+                        sks = skills_engine.list_skills(only_enabled=True)
+                        lines = [f"⚡ المهارات المفعّلة ({len(sks)}):"] + [f"• {s['name']} [{s['triggers']}]" for s in sks[:15]]
+                        await client.post(
+                            f"https://api.telegram.org/bot{token}/sendMessage",
+                            json={"chat_id": chat_id, "text": "\n".join(lines)},
+                        )
+                        continue
 
                     if allowed_group and chat_id != allowed_group and chat_type != "private":
                         continue
@@ -181,6 +189,7 @@ async def _poll_single_bot(bot_cfg: dict):
                     try:
                         learned = memory.auto_learn_from_message(text, agent_id=aid, channel="telegram")
                         recalled = memory.search_memory(text, agent_id=aid, limit=2)
+                        matched_skills = skills_engine.match_skills(text, limit=2)
                         with db.connect() as conn:
                             conn.execute(
                                 "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
@@ -197,6 +206,8 @@ async def _poll_single_bot(bot_cfg: dict):
                         else:
                             prefix = "⭐ [الريس]" if bot_cfg["is_leader"] else f"🫡 [{bot_cfg['agent_name']}]"
                             reply = f"{prefix} تم استلام أمرك وتفعيله على القاعدة الـ 3D لايف!"
+                            if matched_skills:
+                                reply += "\n⚡ مهارة مفعّلة: " + ", ".join(s["name"] for s in matched_skills)
                             if learned:
                                 reply += "\n🧠 تم حفظ المعلومة في الميموري الموحد."
                             elif recalled:

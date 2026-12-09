@@ -535,9 +535,44 @@ function bootLive3DShowcase() {
   }
 }
 
+async function loadSkills() {
+  const list = await api('/api/skills');
+  const el = document.getElementById('skillsList');
+  if (!el) return;
+  el.innerHTML = list.map(s => `
+    <div class="mem-item">
+      <div>
+        <b>⚡ ${esc(s.name)}</b> <span class="chip">${esc(s.category)}</span> <span class="muted">· used: ${s.usage_count}</span>
+        <div class="muted">Triggers: ${esc(s.triggers)}</div>
+        <div style="margin-top:4px;white-space:pre-wrap;font-size:12px">${esc(s.instructions)}</div>
+      </div>
+      <div class="row">
+        <button class="btn ${s.enabled ? 'ok' : 'ghost'}" onclick="toggleSkill(${s.id}, ${!s.enabled})">${s.enabled ? 'مفعّلة' : 'موقوفة'}</button>
+        <button class="btn danger" onclick="delSkill(${s.id})">✕</button>
+      </div>
+    </div>
+  `).join('') || '<div class="muted">لا توجد مهارات بعد.</div>';
+}
+
+async function addSkillItem() {
+  const name = document.getElementById('sk-name').value.trim();
+  const instructions = document.getElementById('sk-inst').value.trim();
+  const triggers = document.getElementById('sk-triggers').value.trim();
+  const category = document.getElementById('sk-cat').value.trim() || 'general';
+  if (!name || !instructions) return alert('الاسم وخطوات التنفيذ مطلوبين');
+  await api('/api/skills', 'POST', { name, instructions, triggers, category });
+  document.getElementById('sk-name').value = '';
+  document.getElementById('sk-inst').value = '';
+  document.getElementById('sk-triggers').value = '';
+  loadSkills();
+}
+
+async function toggleSkill(id, enabled) { await api(`/api/skills/${id}`, 'PUT', { enabled }); loadSkills(); }
+async function delSkill(id) { await api(`/api/skills/${id}`, 'DELETE'); loadSkills(); }
+
 async function loadAll() {
   try {
-    await Promise.all([loadCommander(), loadProviders(), loadStats(), loadAgents(), loadMemory(), loadTasks(), loadApprovals(), loadLogs(), loadUsage(), loadTgHub(), loadConnections()]);
+    await Promise.all([loadCommander(), loadProviders(), loadStats(), loadAgents(), loadMemory(), loadSkills(), loadTasks(), loadApprovals(), loadLogs(), loadUsage(), loadTgHub(), loadConnections()]);
     await loadHalls();
   } catch (e) {
     console.warn('Backend offline — booting Live 3D Military Base Showcase:', e);
