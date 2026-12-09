@@ -1,6 +1,9 @@
-"""Multi-Bot Concurrent Telegram Runner for AI ARMY 3D.
+"""Multi-Bot Telegram Runner for AI ARMY 3D (single-listener model).
 
-- Runs ALL configured Telegram bots (Leader + Specialist Soldiers) concurrently in one FastAPI process.
+- ONE bot listens: the Leader bot runs the only _poll_single_bot loop
+  (group + DMs). All other bots are managed soldiers — no poller, no
+  getUpdates loop — but their tokens stay stored on their agent rows so
+  dispatch can still send via them and the dashboard still lists them.
 - Sources tokens from:
   1) BOT_TOKENS env var (comma or newline separated; #1 = Leader, #2..N = Specialists)
   2) LEADER_TELEGRAM_TOKEN / TELEGRAM_BOT_TOKEN env vars
@@ -11,12 +14,17 @@
 - Commander orders get an instant canned ack, then run through the
   orchestrator in the background; the result is posted back to the group
   and the task is marked done/failed.
+- Telegram offsets are persisted in telegram_offsets (one row per
+  polling bot): getUpdates NEVER drops pending updates, so a commander
+  message sent while the instance is down is answered on recovery
+  instead of being silently discarded.
 - Exposes live status via get_bots_status() for /api/bots/status and /api/health.
 """
 import asyncio
 import os
 import re
 import time
+from datetime import datetime, timezone
 from typing import Dict, List
 
 import httpx
@@ -76,8 +84,11 @@ def _discover_bots() -> List[dict]:
 
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT id, name, is_leader, telegram_bot_token FROM agents ORDER BY is_leader DESC, id"
+            "SELECT id, name, is_leader, telegram_bot_token, telegram_username FROM agents ORDER BY is_leader DESC, id"
         ).fetchall()
+    # @username per agent id (backfilled by earlier pollers) — lets managed
+    # (non-polling) bots show their handle without a getMe call.
+    username_by_id = {r["id"]: (r["telegram_username"] or "").strip() for r in rows}
 
     # 1. Tokens already stored on agents in DB
     for r in rows:
@@ -88,6 +99,7 @@ def _discover_bots() -> List[dict]:
                 "token": tok,
                 "agent_id": r["id"],
                 "agent_name": r["name"],
+                "telegram_username": username_by_id.get(r["id"], ""),
                 "is_leader": bool(r["is_leader"]),
             })
     # Agent ids that already hold a token (stored before, or claimed below).
@@ -143,6 +155,7 @@ def _discover_bots() -> List[dict]:
             "token": tok,
             "agent_id": agent_id,
             "agent_name": agent_name,
+            "telegram_username": username_by_id.get(agent_id, ""),
             "is_leader": is_leader,
         })
 
@@ -182,6 +195,42 @@ def _backfill_username(agent_id: int, username: str):
             "UPDATE agents SET telegram_username = ? WHERE id = ? "
             "AND (telegram_username IS NULL OR telegram_username = '')",
             (username, agent_id),
+        )
+
+
+def _load_offset(bot_username: str) -> int:
+    """Sync helper: last processed Telegram update_id for a bot (0 = none
+    stored — fresh bot, resume from the beginning of the pending queue).
+
+    Runs via asyncio.to_thread from the async poller — never on the loop.
+    """
+    if not bot_username:
+        return 0
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT last_update_id FROM telegram_offsets WHERE bot_username = ?",
+            (bot_username,),
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def _save_offset(bot_username: str, update_id: int):
+    """Sync helper: persist last processed Telegram update_id for a bot
+    (upsert — one row per polling bot, keyed by @username).
+
+    Runs via asyncio.to_thread from the poller — never on the loop.
+    Called AFTER an update is fully handled (reply sent + task scheduled
+    + rows recorded) and also for skipped updates, so a restart resumes
+    right after the last handled update instead of re-fetching it.
+    """
+    if not bot_username:
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO telegram_offsets (bot_username, last_update_id, updated_at) "
+            "VALUES (?,?,?)",
+            (bot_username, int(update_id), now),
         )
 
 
@@ -303,12 +352,18 @@ def schedule_task_execution(task_id: int, agent_id, text: str, token: str,
 async def _poll_single_bot(bot_cfg: dict):
     token = bot_cfg["token"]
     mask = "****" + token[-4:]
+    # poll_as_leader: defensive fallback when no leader bot exists — this
+    # bot takes over group duties (acks + task creation) so the group
+    # keeps working instead of polling silently.
+    acting_leader = bool(bot_cfg["is_leader"] or bot_cfg.get("poll_as_leader"))
     status = {
         "mask": mask,
-        "username": "",
+        "username": bot_cfg.get("telegram_username") or "",
         "agent_id": bot_cfg["agent_id"],
         "agent_name": bot_cfg["agent_name"],
         "is_leader": bot_cfg["is_leader"],
+        "polling": True,
+        "managed_by_leader": False,
         "running": False,
         "last_poll_ts": 0.0,
         "error": "",
@@ -316,9 +371,23 @@ async def _poll_single_bot(bot_cfg: dict):
     _BOT_STATUS[mask] = status
 
     offset = 0
-    dropped_old = False
+    offset_ready = False
     allowed_group = os.getenv("TELEGRAM_CONTROL_GROUP_ID", "").strip() or os.getenv("ALLOWED_GROUP_ID", "").strip()
     commander_uid = os.getenv("COMMANDER_TELEGRAM_USER_ID", "").strip() or os.getenv("ALLOWED_USER_ID", "").strip()
+
+    async def _persist(update_id: int):
+        """Advance the in-memory offset AND persist it after an update is
+        fully handled (reply sent + task scheduled + rows recorded) or
+        skipped. A crash before this call re-delivers the update on
+        restart (one duplicate ack worst case); a crash after it never
+        loses the message. Persist failures are swallowed — the next
+        update's save retries, and re-delivery is the safe direction."""
+        nonlocal offset
+        offset = update_id + 1
+        try:
+            await asyncio.to_thread(_save_offset, status["username"], update_id)
+        except Exception:
+            pass
 
     while True:
         try:
@@ -343,12 +412,21 @@ async def _poll_single_bot(bot_cfg: dict):
                         await asyncio.sleep(20)
                         continue
 
-                if not dropped_old:
-                    await client.post(f"https://api.telegram.org/bot{token}/deleteWebhook", json={"drop_pending_updates": True})
-                    init_r = (await client.get(f"https://api.telegram.org/bot{token}/getUpdates", params={"timeout": 1})).json()
-                    if init_r.get("ok") and init_r.get("result"):
-                        offset = init_r["result"][-1]["update_id"] + 1
-                    dropped_old = True
+                if not offset_ready:
+                    # NEVER drop pending updates: a commander message sent
+                    # while the instance was down must survive the restart
+                    # and be answered on recovery. Clearing the webhook
+                    # (without dropping) keeps long-polling working.
+                    try:
+                        await client.post(
+                            f"https://api.telegram.org/bot{token}/deleteWebhook",
+                            json={"drop_pending_updates": False},
+                        )
+                    except Exception:
+                        pass
+                    stored = await asyncio.to_thread(_load_offset, status["username"])
+                    offset = stored + 1 if stored > 0 else 0
+                    offset_ready = True
 
                 r = (await client.get(
                     f"https://api.telegram.org/bot{token}/getUpdates",
@@ -366,10 +444,12 @@ async def _poll_single_bot(bot_cfg: dict):
                 aname_low = (bot_cfg["agent_name"] or "").lower()
 
                 for upd in r.get("result", []):
-                    offset = upd["update_id"] + 1
+                    upd_id = upd["update_id"]
+                    offset = upd_id + 1
                     msg = upd.get("message") or {}
                     text = (msg.get("text") or "").strip()
                     if not text:
+                        await _persist(upd_id)
                         continue
                     chat = msg.get("chat") or {}
                     chat_id = str(chat.get("id", ""))
@@ -382,12 +462,14 @@ async def _poll_single_bot(bot_cfg: dict):
                             f"https://api.telegram.org/bot{token}/sendMessage",
                             json={"chat_id": chat_id, "text": f"bot: @{status['username']}\nchat_id: {chat_id}\nuser_id: {user_id}"},
                         )
+                        await _persist(upd_id)
                         continue
                     if text.startswith("/ping"):
                         await client.post(
                             f"https://api.telegram.org/bot{token}/sendMessage",
                             json={"chat_id": chat_id, "text": f"🫡 @{status['username']} ({bot_cfg['agent_name']}) — LIVE!"},
                         )
+                        await _persist(upd_id)
                         continue
                     if text.startswith("/skills"):
                         sks = await asyncio.to_thread(skills_engine.list_skills, only_enabled=True)
@@ -396,11 +478,14 @@ async def _poll_single_bot(bot_cfg: dict):
                             f"https://api.telegram.org/bot{token}/sendMessage",
                             json={"chat_id": chat_id, "text": "\n".join(lines)},
                         )
+                        await _persist(upd_id)
                         continue
 
                     if allowed_group and chat_id != allowed_group and chat_type != "private":
+                        await _persist(upd_id)
                         continue
                     if commander_uid and user_id != commander_uid:
+                        await _persist(upd_id)
                         continue
 
                     low = text.lower()
@@ -411,7 +496,8 @@ async def _poll_single_bot(bot_cfg: dict):
                     )
 
                     # In groups: Specialists only speak when mentioned/replied to; Leader handles general orders!
-                    if chat_type != "private" and not bot_cfg["is_leader"] and not (mentioned_me or replied_to_me):
+                    if chat_type != "private" and not acting_leader and not (mentioned_me or replied_to_me):
+                        await _persist(upd_id)
                         continue
 
                     # Execute 100% Telegram-first workflow (save memory + live 3D task + instant reply)
@@ -433,9 +519,9 @@ async def _poll_single_bot(bot_cfg: dict):
                             _record_inbound, aid, status["username"], chat_id, sender_name, text
                         )
                         if text.startswith("/start"):
-                            role_label = "الريس (قائد القاعدة ⭐)" if bot_cfg["is_leader"] else "جندي متخصص 🪖"
+                            role_label = "الريس (قائد القاعدة ⭐)" if acting_leader else "جندي متخصص 🪖"
                             reply = f"🫡 أهلاً يا قائد! أنا @{status['username']} — {bot_cfg['agent_name']} ({role_label}) وجاهز للأوامر."
-                        elif bot_cfg["is_leader"]:
+                        elif acting_leader:
                             reply = "🫡 تم استلام أمرك يا فندم! الريس بيوزّع المهمة على الكتيبة دلوقتي وبيشغّل الجنود."
                         else:
                             prefix = f"🫡 [{bot_cfg['agent_name']}]"
@@ -463,6 +549,10 @@ async def _poll_single_bot(bot_cfg: dict):
                         schedule_task_execution(task_id, aid, text, token, chat_id,
                                                 reply_to_message_id=msg.get("message_id"),
                                                 bot_username=status["username"])
+                    # Only now is this update fully handled — persist the
+                    # offset so a restart never re-fetches it, and a crash
+                    # before this point re-delivers it instead of losing it.
+                    await _persist(upd_id)
         except asyncio.CancelledError:
             status["running"] = False
             break
@@ -472,13 +562,79 @@ async def _poll_single_bot(bot_cfg: dict):
             await asyncio.sleep(8)
 
 
+async def _register_managed_bot(bot_cfg: dict):
+    """Register a non-polling (managed) bot: one-off getMe fills its
+    @username and verifies the token, then a non-polling status entry is
+    recorded. Managed bots never run a getUpdates loop — the Leader is
+    the only listener — but they are NOT stopped: their tokens stay live
+    for dispatch sends and the dashboard shows them as managed. A
+    definitive getMe failure (e.g. dead token) still shows as stopped,
+    so broken tokens stay visible."""
+    token = bot_cfg["token"]
+    mask = "****" + token[-4:]
+    status = {
+        "mask": mask,
+        "username": bot_cfg.get("telegram_username") or "",
+        "agent_id": bot_cfg["agent_id"],
+        "agent_name": bot_cfg["agent_name"],
+        "is_leader": bot_cfg["is_leader"],
+        "polling": False,
+        "managed_by_leader": True,
+        "running": True,
+        "last_poll_ts": 0.0,
+        "error": "",
+    }
+    _BOT_STATUS[mask] = status
+    me = None
+    last_exc = ""
+    for _attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                me = (await client.get(f"https://api.telegram.org/bot{token}/getMe")).json()
+            break
+        except Exception as exc:
+            last_exc = str(exc)[:120]
+            await asyncio.sleep(5)
+    if me is not None and me.get("ok"):
+        status["username"] = me["result"].get("username", "") or status["username"]
+        status["running"] = True
+        status["error"] = ""
+        if bot_cfg.get("agent_id") and status["username"]:
+            try:
+                await asyncio.to_thread(_backfill_username, bot_cfg["agent_id"], status["username"])
+            except Exception:
+                pass
+    elif me is not None:
+        status["running"] = False
+        status["error"] = me.get("description", "getMe failed")
+    else:
+        status["running"] = False
+        status["error"] = last_exc or "getMe failed"
+
+
 async def start_all_bots():
-    """Start independent async pollers for every configured Telegram bot."""
+    """Start ONE poller: the Leader bot is the only listener (group + DMs).
+
+    All other bots are managed soldiers — no poller, no getUpdates loop.
+    They keep their tokens (dispatch can still send via them) and are
+    registered with polling=False so the dashboard shows them as
+    "under the Leader's command", not stopped. If no leader bot exists,
+    the first available bot polls instead (acting as leader) — the
+    system never starts zero pollers while bots exist.
+    """
     await asyncio.sleep(3)
     bots = await asyncio.to_thread(_discover_bots)
     await asyncio.to_thread(refresh_agent_summary)
-    for cfg in bots:
-        _BOT_TASKS.append(asyncio.create_task(_poll_single_bot(cfg)))
+    if not bots:
+        return
+    listener = next((b for b in bots if b["is_leader"]), None)
+    if listener is None:
+        listener = dict(bots[0])
+        listener["poll_as_leader"] = True
+    _BOT_TASKS.append(asyncio.create_task(_poll_single_bot(listener)))
+    managed = [b for b in bots if b["token"] != listener["token"]]
+    if managed:
+        await asyncio.gather(*(_register_managed_bot(b) for b in managed))
 
 
 def stop_all_bots():
@@ -497,6 +653,8 @@ def get_bots_status() -> List[dict]:
             "agent_id": s["agent_id"],
             "agent_name": s["agent_name"],
             "is_leader": s["is_leader"],
+            "polling": s.get("polling", True),
+            "managed_by_leader": s.get("managed_by_leader", False),
             "running": s["running"],
             "last_poll_age_s": age,
             "mask": s["mask"],

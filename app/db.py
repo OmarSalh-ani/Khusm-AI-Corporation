@@ -271,6 +271,11 @@ def init_db() -> None:
                 text TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+            CREATE TABLE IF NOT EXISTS telegram_offsets (
+                bot_username TEXT PRIMARY KEY,
+                last_update_id INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
             CREATE TABLE IF NOT EXISTS hub_settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 telegram_api_id TEXT NOT NULL DEFAULT '',
