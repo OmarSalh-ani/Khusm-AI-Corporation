@@ -19,6 +19,7 @@
     </div>
     <button class="nav-btn active" data-view="overview">🎖️ <span data-i18n="navOverview">القاعدة العسكرية 3D</span></button>
     <button class="nav-btn" data-view="agents">🪖 <span data-i18n="navAgents">الجنود والرتب</span></button>
+    <button class="nav-btn" data-view="employees">🧑‍💼 <span data-i18n="navEmployees">الموظفين</span></button>
     <button class="nav-btn" data-view="tghub">📡 <span data-i18n="navTgHub">تليجرام بوت هاب</span></button>
     <button class="nav-btn" data-view="connections">🔐 <span data-i18n="navConnections">تسجيل دخول الأدوات</span></button>
     <button class="nav-btn" data-view="memory">🧠 <span data-i18n="navMemory">خزنة الاستخبارات</span></button>
@@ -102,6 +103,16 @@
         </div>
       </section>
 
+      <!-- 2.2 UNIFIED EMPLOYEES -->
+      <section class="view" id="view-employees">
+        <div class="card">
+          <h2>🧑‍💼 الموظفين — كل موظف بالبوت والتاسك بتاعته</h2>
+          <div id="employeesList"></div>
+          <h3 style="margin:14px 0 8px">🔗 بوتات غير مربوطة بموظف</h3>
+          <div id="unlinkedBotsList"></div>
+        </div>
+      </section>
+
       <!-- 2.5 TELEGRAM ACCOUNTS & BOTS HUB -->
       <section class="view" id="view-tghub">
         <div class="grid-2">
@@ -129,6 +140,15 @@
             <h3 style="margin:14px 0 8px">⚡ بوتات متغيرات البيئة (BOT_TOKENS)</h3>
             <div class="muted" style="margin-bottom:8px">من ريندر مباشرة — للعرض فقط، بتتضاف/تتعدل من Environment Variables.</div>
             <div id="tgEnvBotsList"></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <h2>💬 سجل الجروب (Group Feed) — My army 🪖</h2>
+          <div id="groupFeedList" class="chat-box" style="max-height:360px"></div>
+          <div class="row" style="margin-top:10px">
+            <select id="gf-agent" style="width:200px"></select>
+            <input id="gf-text" style="flex:1" placeholder="اكتب رسالة للجروب…" onkeydown="if(event.key==='Enter')sendGroupMessage()">
+            <button class="btn" onclick="sendGroupMessage()">📤 إرسال للجروب</button>
           </div>
         </div>
       </section>
@@ -304,6 +324,6 @@
 
 <script src="/static/config.js?v=6"></script>
 <script src="/static/army3d.js?v=8"></script>
-<script src="/static/app.js?v=10"></script>
+<script src="/static/app.js?v=11"></script>
 </body>
 </html>

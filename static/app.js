@@ -7,7 +7,7 @@ let activeHallId = 'all';
 const I18N = {
   ar: {
     brandTitle: 'المكتب الموحد', brandSub: 'قاعدة بيانات واحدة • ميموري موحد',
-    navOverview: 'مركز القيادة', navAgents: 'الوكلاء والهيكل', navMemory: 'الميموري الموحد',
+    navOverview: 'مركز القيادة', navAgents: 'الوكلاء والهيكل', navEmployees: 'الموظفين', navMemory: 'الميموري الموحد',
     navKanban: 'لوحة المهام', navApprovals: 'الموافقات', navLogs: 'السجلات والاستهلاك',
     theme: 'المظهر', refresh: 'تحديث', office2d: 'المكتب الحي 2D',
     chatTitle: 'محادثة مع الريس (بالميموري الموحد)', verifyLabel: 'تحقق متقاطع', send: 'إرسال',
@@ -19,7 +19,7 @@ const I18N = {
   },
   en: {
     brandTitle: 'Unified Office', brandSub: 'Single DB • Unified Memory',
-    navOverview: 'Command Center', navAgents: 'Agents & Org', navMemory: 'Unified Memory',
+    navOverview: 'Command Center', navAgents: 'Agents & Org', navEmployees: 'Employees', navMemory: 'Unified Memory',
     navKanban: 'Attention Board', navApprovals: 'Approvals', navLogs: 'Logs & Usage',
     theme: 'Theme', refresh: 'Refresh', office2d: '2D Live Office',
     chatTitle: 'Chat with Leader (Unified Memory)', verifyLabel: 'Cross-Verify', send: 'Send',
@@ -169,6 +169,12 @@ async function loadAgents() {
     tgBotAgent.innerHTML = '<option value="">ربط بجندي (اختياري)</option>' + agents.map(a => `<option value="${a.id}">${esc(a.rank || 'Captain')} ${esc(a.name)}</option>`).join('');
   }
 
+  // Group-feed send box agent dropdown
+  const gfAgent = document.getElementById('gf-agent');
+  if (gfAgent) {
+    gfAgent.innerHTML = agents.map(a => `<option value="${a.id}">${esc(a.rank || 'Captain')} ${esc(a.name)}</option>`).join('');
+  }
+
   // Agents Roster
   document.getElementById('agentsList').innerHTML = agents.map(a => `
     <div class="agent-card ${a.is_leader ? 'leader' : ''}">
@@ -190,6 +196,64 @@ async function loadAgents() {
   // Populate task assignee dropdown
   const sel = document.getElementById('t-assignee');
   sel.innerHTML = '<option value="">Unassigned</option>' + agents.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+}
+
+// Unified Employees view: every agent + its live bot + current task + last Telegram activity
+async function loadEmployees() {
+  const el = document.getElementById('employeesList');
+  const unlinkedEl = document.getElementById('unlinkedBotsList');
+  if (!el) return;
+  try {
+    const [agts, bots, tasks, tgLogs] = await Promise.all([
+      api('/api/agents'),
+      api('/api/bots/status').catch(() => []),
+      api('/api/tasks').catch(() => []),
+      api('/api/logs?limit=100&channel=telegram').catch(() => [])
+    ]);
+    const botByAgent = {};
+    const unlinked = [];
+    bots.forEach(b => {
+      if (b.agent_id != null && agts.some(a => a.id === b.agent_id)) botByAgent[b.agent_id] = b;
+      else unlinked.push(b);
+    });
+    el.innerHTML = agts.map(a => {
+      const b = botByAgent[a.id];
+      const current = tasks.filter(t => t.assignee_agent_id === a.id && (t.status === 'working' || t.status === 'waiting'))
+        .sort((x, y) => y.id - x.id)[0];
+      const lastLog = tgLogs.filter(l => l.agent_id === a.id).slice(-1)[0];
+      return `
+        <div class="agent-card ${a.is_leader ? 'leader' : ''}">
+          <div class="row" style="justify-content:space-between">
+            <div>
+              <b>${esc(a.rank || 'Captain')} ${esc(a.name)}</b>
+              ${a.is_leader ? `<span class="chip" style="background:var(--amber);color:#451a03">${I18N[lang].leader}</span>` : ''}
+              <span class="chip">${a.status === 'working' ? '🟢 شغال' : '⚪ فاضي'}</span>
+              <div class="muted">${esc(a.role || '')}</div>
+              <div class="muted">🤖 ${b ? `@${esc(b.username || '—')} ${b.running ? '🟢 شغال' : '🔴 واقف'} · آخر فحص قبل ${b.last_poll_age_s < 0 ? '—' : b.last_poll_age_s + 'ث'}` : '⚪ بدون بوت'}</div>
+              <div class="muted">📌 التاسك الحالية: ${current ? esc(current.title) + ` (${esc(current.status)})` : '—'}</div>
+              <div class="muted">💬 آخر نشاط تليجرام: ${lastLog ? esc(lastLog.content.slice(0, 120)) : '—'}</div>
+            </div>
+            <div class="row">
+              <button class="btn ghost" onclick="openAgentModal(${a.id})">${I18N[lang].edit}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('') || '<div class="muted">لا يوجد موظفون بعد.</div>';
+    if (unlinkedEl) {
+      unlinkedEl.innerHTML = unlinked.map(b => `
+        <div class="mem-item">
+          <div>
+            <b>🤖 ${b.username ? '@' + esc(b.username) : esc(b.agent_name || 'Bot')}</b>
+            <span class="chip">${b.running ? '🟢 شغال' : '🔴 واقف'}</span>
+            <div class="muted">${esc(b.mask || '')}</div>
+          </div>
+        </div>
+      `).join('') || '<div class="muted">كل البوتات مربوطة بموظفين.</div>';
+    }
+  } catch (e) {
+    el.innerHTML = '<div class="muted">تعذّر تحميل الموظفين.</div>';
+  }
 }
 
 function openAgentModal(id = null) {
@@ -293,6 +357,9 @@ async function exportSingleDb() {
 
 // Kanban
 async function loadTasks() {
+  // The reassign dropdown needs the agent list; loadAll runs loaders
+  // concurrently, so fetch it here if loadAgents hasn't filled it yet.
+  if (!agents.length) { try { agents = await api('/api/agents'); } catch (e) {} }
   const ts = await api('/api/tasks');
   const cols = { waiting: [], working: [], done: [], failed: [] };
   ts.forEach(t => (cols[t.status] || cols.waiting).push(t));
@@ -303,9 +370,19 @@ async function loadTasks() {
         <div class="k-task">
           <b>${esc(t.title)}</b>
           ${t.assignee_name ? `<div class="muted">🤖 ${esc(t.assignee_name)}</div>` : ''}
+          ${t.description ? `<div class="muted">${esc(t.description)}</div>` : ''}
+          ${t.result ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">✅ النتيجة: ${esc(t.result.slice(0, 500))}${t.result.length > 500 ? '…' : ''}</div>` : ''}
           <div class="row" style="margin-top:8px">
+            ${t.assignee_agent_id && (k === 'waiting' || k === 'working') ? `<button class="btn amber" onclick="dispatchTask(${t.id})">📤 إرسال للجروب</button>` : ''}
             ${k !== 'working' ? `<button class="btn ghost" onclick="setTask(${t.id},'working')">Working</button>` : ''}
             ${k !== 'done' ? `<button class="btn ok" onclick="setTask(${t.id},'done')">Done</button>` : ''}
+            <button class="btn danger" onclick="deleteTask(${t.id})">✕</button>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <select onchange="reassignTask(${t.id}, this.value)" style="flex:1">
+              <option value="">إعادة تعيين لـ…</option>
+              ${agents.map(a => `<option value="${a.id}" ${t.assignee_agent_id === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+            </select>
           </div>
         </div>
       `).join('')}
@@ -325,6 +402,24 @@ async function addTask() {
 }
 
 async function setTask(id, status) { await api(`/api/tasks/${id}`, 'PATCH', { status }); loadTasks(); }
+
+async function dispatchTask(id) {
+  try {
+    await api(`/api/tasks/${id}/dispatch`, 'POST');
+    alert('📤 تم إرسال المهمة للجروب — بيتنفذ دلوقتي، والنتيجة هتظهر هنا وفي الجروب.');
+  } catch (e) {
+    alert('❌ فشل الإرسال: ' + (e.message || e));
+  }
+  loadTasks();
+}
+
+async function deleteTask(id) { if (!confirm('Delete task?')) return; await api(`/api/tasks/${id}`, 'DELETE'); loadTasks(); loadStats(); }
+
+async function reassignTask(id, agentId) {
+  if (!agentId) return;
+  await api(`/api/tasks/${id}`, 'PATCH', { assignee_agent_id: Number(agentId) });
+  loadTasks();
+}
 
 // Approvals
 async function loadApprovals() {
@@ -443,6 +538,7 @@ async function loadTgHub() {
       envEl.innerHTML = '<div class="muted">تعذّر تحميل بوتات متغيرات البيئة.</div>';
     }
   }
+  loadGroupFeed();
 }
 
 async function addTgAccount() {
@@ -473,6 +569,39 @@ async function verifyTgBot(id) {
   loadTgHub();
 }
 async function delTgBot(id) { await api(`/api/telegram-hub/bots/${id}`, 'DELETE'); loadTgHub(); }
+
+// Group feed (telegram_messages) + send box
+async function loadGroupFeed() {
+  const el = document.getElementById('groupFeedList');
+  if (!el) return;
+  try {
+    const msgs = await api('/api/telegram-hub/messages?limit=50');
+    el.innerHTML = msgs.map(m => `
+      <div class="msg ${m.direction === 'IN' ? 'user' : 'assistant'}">
+        <b>${m.direction === 'IN' ? '📥 ' + esc(m.sender_name || 'القائد') : '🤖 ' + esc(m.bot_username ? '@' + m.bot_username : (m.agent_name || 'بوت'))}:</b>
+        ${esc(m.text)}
+        <div class="muted" style="font-size:11px">${esc(m.created_at || '')}</div>
+      </div>
+    `).join('') || '<div class="muted">لا توجد رسائل في الجروب بعد.</div>';
+    el.scrollTop = el.scrollHeight;
+  } catch (e) {
+    el.innerHTML = '<div class="muted">تعذّر تحميل سجل الجروب.</div>';
+  }
+}
+
+async function sendGroupMessage() {
+  const agentId = document.getElementById('gf-agent').value;
+  const inp = document.getElementById('gf-text');
+  const text = inp.value.trim();
+  if (!agentId || !text) return alert('اختار الجندي واكتب الرسالة');
+  try {
+    await api('/api/telegram-hub/send', 'POST', { agent_id: Number(agentId), text });
+    inp.value = '';
+    loadGroupFeed();
+  } catch (e) {
+    alert('❌ فشل الإرسال: ' + (e.message || e));
+  }
+}
 
 async function loadConnections() {
   const list = await api('/api/connections');
@@ -593,7 +722,7 @@ let loadAllRetryTimer = null;
 async function loadAll() {
   // Load every section independently: one failing request (e.g. a 502 while
   // the free Render instance wakes up) must not blank the whole UI.
-  const results = await Promise.allSettled([loadCommander(), loadProviders(), loadStats(), loadAgents(), loadMemory(), loadSkills(), loadTasks(), loadApprovals(), loadLogs(), loadUsage(), loadTgHub(), loadConnections()]);
+  const results = await Promise.allSettled([loadCommander(), loadProviders(), loadStats(), loadAgents(), loadEmployees(), loadMemory(), loadSkills(), loadTasks(), loadApprovals(), loadLogs(), loadUsage(), loadTgHub(), loadConnections()]);
   let failed = results.filter(r => r.status === 'rejected').length;
   try {
     await loadHalls();
@@ -614,4 +743,4 @@ async function loadAll() {
 }
 
 loadAll();
-setInterval(() => { loadStats(); loadLogs(); }, 8000);
+setInterval(() => { loadStats(); loadLogs(); loadEmployees(); loadGroupFeed(); }, 8000);
