@@ -203,14 +203,14 @@ def upload_commander_avatar(payload: CommanderAvatarUpload):
 
 @app.get("/api/health")
 def health():
-    with db.connect() as conn:
-        agents = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
-        leader = conn.execute("SELECT name FROM agents WHERE is_leader=1").fetchone()
+    # In-memory only: Render kills the instance when this check takes >5s,
+    # and a Turso round-trip can exceed that on the starved free tier.
+    summary = multi_bot.get_agent_summary()
     bots = multi_bot.get_bots_status()
     return {
         "status": "ok",
-        "agents": agents,
-        "leader": leader[0] if leader else None,
+        "agents": summary["agents"],
+        "leader": summary["leader"],
         "bots_running": sum(1 for b in bots if b["running"]),
         "bots_total": len(bots),
     }
@@ -315,6 +315,7 @@ def create_agent(payload: AgentCreate):
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Could not create agent (name must be unique): {e}")
         row = conn.execute("SELECT * FROM agents WHERE id=?", (agent_id,)).fetchone()
+    multi_bot.refresh_agent_summary()
     return db.row_to_dict(row)
 
 
@@ -341,6 +342,7 @@ def update_agent(agent_id: int, payload: AgentUpdate):
         sets = ", ".join(f"{k}=?" for k in fields)
         conn.execute(f"UPDATE agents SET {sets} WHERE id=?", (*fields.values(), agent_id))
         row = conn.execute("SELECT * FROM agents WHERE id=?", (agent_id,)).fetchone()
+    multi_bot.refresh_agent_summary()
     return db.row_to_dict(row)
 
 
@@ -353,6 +355,7 @@ def delete_agent(agent_id: int):
         if row["is_leader"]:
             raise HTTPException(status_code=400, detail="Cannot delete the leader. Make another agent leader first.")
         conn.execute("DELETE FROM agents WHERE id=?", (agent_id,))
+    multi_bot.refresh_agent_summary()
     return {"deleted": agent_id}
 
 
@@ -366,6 +369,7 @@ def make_leader(agent_id: int):
             (agent_id, "dashboard", "system", "Agent was set as leader (previous leader unset)."),
         )
         row = conn.execute("SELECT * FROM agents WHERE id=?", (agent_id,)).fetchone()
+    multi_bot.refresh_agent_summary()
     return db.row_to_dict(row)
 
 

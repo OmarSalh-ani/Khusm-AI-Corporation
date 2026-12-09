@@ -427,6 +427,7 @@ async def start_all_bots():
     """Start independent async pollers for every configured Telegram bot."""
     await asyncio.sleep(3)
     bots = _discover_bots()
+    refresh_agent_summary()
     for cfg in bots:
         _BOT_TASKS.append(asyncio.create_task(_poll_single_bot(cfg)))
 
@@ -452,3 +453,25 @@ def get_bots_status() -> List[dict]:
             "mask": s["mask"],
         })
     return out
+
+
+_AGENT_SUMMARY = {"agents": 0, "leader": None}
+
+
+def refresh_agent_summary():
+    """Refresh the cached agent count/leader name (used by /api/health).
+
+    Runs only at bot discovery and on agent CRUD — never inside the
+    health-check path itself, so /api/health never blocks on the DB.
+    """
+    try:
+        with db.connect() as conn:
+            _AGENT_SUMMARY["agents"] = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
+            row = conn.execute("SELECT name FROM agents WHERE is_leader=1").fetchone()
+            _AGENT_SUMMARY["leader"] = row[0] if row else None
+    except Exception:
+        pass
+
+
+def get_agent_summary():
+    return dict(_AGENT_SUMMARY)
