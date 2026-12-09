@@ -172,6 +172,76 @@ def insert_group_message(conn, *, agent_id=None, bot_username="", direction="OUT
     )
 
 
+def _backfill_username(agent_id: int, username: str):
+    """Sync helper: store a bot's @username on its agent row (once).
+
+    Runs via asyncio.to_thread from the async poller — never on the loop.
+    """
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE agents SET telegram_username = ? WHERE id = ? "
+            "AND (telegram_username IS NULL OR telegram_username = '')",
+            (username, agent_id),
+        )
+
+
+def _record_inbound(agent_id, bot_username, chat_id, sender_name, text):
+    """Sync helper: log an inbound commander message + group feed row and,
+    for non-command text, create the working task. Returns the new task id
+    (or None for '/' commands). Runs via asyncio.to_thread."""
+    task_id = None
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
+            (agent_id, "telegram", "user", text),
+        )
+        insert_group_message(conn, agent_id=agent_id, bot_username=bot_username,
+                             direction="IN", chat_id=chat_id,
+                             sender_name=sender_name, text=text)
+        if not text.startswith("/"):
+            cur = conn.execute(
+                "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
+                (text[:120], f"Order via @{bot_username}", "working", agent_id),
+            )
+            task_id = cur.lastrowid
+    return task_id
+
+
+def _record_reply(agent_id, bot_username, agent_name, chat_id, reply):
+    """Sync helper: log the bot's reply + group feed row. Runs via asyncio.to_thread."""
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
+            (agent_id, "telegram", "assistant", reply),
+        )
+        insert_group_message(conn, agent_id=agent_id, bot_username=bot_username,
+                             direction="OUT", chat_id=chat_id,
+                             sender_name=f"@{bot_username}" if bot_username else agent_name,
+                             text=reply)
+
+
+def _mark_task_done(task_id, reply, agent_id, bot_username, chat_id, sent_ok):
+    """Sync helper: mark a task done (+ feed row if the result was sent).
+    Runs via asyncio.to_thread."""
+    with db.connect() as conn:
+        conn.execute("UPDATE tasks SET status='done', result=? WHERE id=?", (reply, task_id))
+        if sent_ok:
+            insert_group_message(conn, agent_id=agent_id, bot_username=bot_username,
+                                 direction="OUT", chat_id=chat_id,
+                                 sender_name=f"@{bot_username}" if bot_username else "",
+                                 text=reply)
+
+
+def _mark_task_failed(task_id, err, agent_id):
+    """Sync helper: mark a task failed + log the error. Runs via asyncio.to_thread."""
+    with db.connect() as conn:
+        conn.execute("UPDATE tasks SET status='failed', result=? WHERE id=?", (err, task_id))
+        conn.execute(
+            "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
+            (agent_id, "telegram", "assistant", f"❌ تعذّر تنفيذ الأمر: {err}"),
+        )
+
+
 _BG_TASKS = set()
 
 
@@ -210,25 +280,16 @@ async def _run_task_execution(task_id: int, agent_id, text: str, token: str,
         res = await orchestrator.run_turn(text, agent_id=agent_id, channel="telegram", log_user=False)
         reply = _clean_result_text(res)[:4000] or "✅ تم تنفيذ الأمر."
         sent = await send_via_bot(token, chat_id, reply, reply_to_message_id)
-        with db.connect() as conn:
-            conn.execute("UPDATE tasks SET status='done', result=? WHERE id=?", (reply, task_id))
-            if sent.get("ok"):
-                insert_group_message(conn, agent_id=agent_id, bot_username=bot_username,
-                                     direction="OUT", chat_id=chat_id,
-                                     sender_name=f"@{bot_username}" if bot_username else "",
-                                     text=reply)
+        await asyncio.to_thread(
+            _mark_task_done, task_id, reply, agent_id, bot_username, chat_id, bool(sent.get("ok"))
+        )
     except Exception as exc:
         err = str(exc)[:500]
         try:
             await send_via_bot(token, chat_id, f"❌ تعذّر تنفيذ الأمر: {err}"[:1000])
         except Exception:
             pass
-        with db.connect() as conn:
-            conn.execute("UPDATE tasks SET status='failed', result=? WHERE id=?", (err, task_id))
-            conn.execute(
-                "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
-                (agent_id, "telegram", "assistant", f"❌ تعذّر تنفيذ الأمر: {err}"),
-            )
+        await asyncio.to_thread(_mark_task_failed, task_id, err, agent_id)
 
 
 def schedule_task_execution(task_id: int, agent_id, text: str, token: str,
@@ -271,12 +332,9 @@ async def _poll_single_bot(bot_cfg: dict):
                         # Backfill the @username onto the agent row (once).
                         if bot_cfg.get("agent_id") and status["username"]:
                             try:
-                                with db.connect() as conn:
-                                    conn.execute(
-                                        "UPDATE agents SET telegram_username = ? WHERE id = ? "
-                                        "AND (telegram_username IS NULL OR telegram_username = '')",
-                                        (status["username"], bot_cfg["agent_id"]),
-                                    )
+                                await asyncio.to_thread(
+                                    _backfill_username, bot_cfg["agent_id"], status["username"]
+                                )
                             except Exception:
                                 pass
                     else:
@@ -332,7 +390,7 @@ async def _poll_single_bot(bot_cfg: dict):
                         )
                         continue
                     if text.startswith("/skills"):
-                        sks = skills_engine.list_skills(only_enabled=True)
+                        sks = await asyncio.to_thread(skills_engine.list_skills, only_enabled=True)
                         lines = [f"⚡ المهارات المفعّلة ({len(sks)}):"] + [f"• {s['name']} [{s['triggers']}]" for s in sks[:15]]
                         await client.post(
                             f"https://api.telegram.org/bot{token}/sendMessage",
@@ -360,25 +418,20 @@ async def _poll_single_bot(bot_cfg: dict):
                     aid = bot_cfg["agent_id"]
                     task_id = None
                     try:
-                        learned = memory.auto_learn_from_message(text, agent_id=aid, channel="telegram")
-                        recalled = memory.search_memory(text, agent_id=aid, limit=2)
-                        matched_skills = skills_engine.match_skills(text, limit=2)
+                        learned = await asyncio.to_thread(
+                            memory.auto_learn_from_message, text, agent_id=aid, channel="telegram"
+                        )
+                        recalled = await asyncio.to_thread(
+                            memory.search_memory, text, agent_id=aid, limit=2
+                        )
+                        matched_skills = await asyncio.to_thread(
+                            skills_engine.match_skills, text, limit=2
+                        )
                         sender_name = ((msg.get("from") or {}).get("username")
                                        or (msg.get("from") or {}).get("first_name") or "")
-                        with db.connect() as conn:
-                            conn.execute(
-                                "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
-                                (aid, "telegram", "user", text),
-                            )
-                            insert_group_message(conn, agent_id=aid, bot_username=status["username"],
-                                                 direction="IN", chat_id=chat_id,
-                                                 sender_name=sender_name, text=text)
-                            if not text.startswith("/"):
-                                cur = conn.execute(
-                                    "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
-                                    (text[:120], f"Order via @{status['username']}", "working", aid),
-                                )
-                                task_id = cur.lastrowid
+                        task_id = await asyncio.to_thread(
+                            _record_inbound, aid, status["username"], chat_id, sender_name, text
+                        )
                         if text.startswith("/start"):
                             role_label = "الريس (قائد القاعدة ⭐)" if bot_cfg["is_leader"] else "جندي متخصص 🪖"
                             reply = f"🫡 أهلاً يا قائد! أنا @{status['username']} — {bot_cfg['agent_name']} ({role_label}) وجاهز للأوامر."
@@ -391,15 +444,9 @@ async def _poll_single_bot(bot_cfg: dict):
                                 reply += "\n🧠 تم حفظ المعلومة في الميموري الموحد."
                             elif recalled:
                                 reply += f"\n🧠 من الميموري: {recalled[0]['content'][:120]}"
-                        with db.connect() as conn:
-                            conn.execute(
-                                "INSERT INTO logs (agent_id, channel, role, content) VALUES (?,?,?,?)",
-                                (aid, "telegram", "assistant", reply),
-                            )
-                            insert_group_message(conn, agent_id=aid, bot_username=status["username"],
-                                                 direction="OUT", chat_id=chat_id,
-                                                 sender_name=f"@{status['username']}" if status["username"] else bot_cfg["agent_name"],
-                                                 text=reply)
+                        await asyncio.to_thread(
+                            _record_reply, aid, status["username"], bot_cfg["agent_name"], chat_id, reply
+                        )
                     except Exception:
                         reply = f"🫡 [{bot_cfg['agent_name']}] تم استلام أمرك يا فندم!"
 
@@ -426,8 +473,8 @@ async def _poll_single_bot(bot_cfg: dict):
 async def start_all_bots():
     """Start independent async pollers for every configured Telegram bot."""
     await asyncio.sleep(3)
-    bots = _discover_bots()
-    refresh_agent_summary()
+    bots = await asyncio.to_thread(_discover_bots)
+    await asyncio.to_thread(refresh_agent_summary)
     for cfg in bots:
         _BOT_TASKS.append(asyncio.create_task(_poll_single_bot(cfg)))
 
