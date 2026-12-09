@@ -198,6 +198,15 @@ async function loadAgents() {
   sel.innerHTML = '<option value="">Unassigned</option>' + agents.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
 }
 
+// Bot status chip: a managed soldier is NOT "stopped" — it is alive under
+// the Leader's command (only the Leader polls; soldiers work through him).
+// Only a failed token (running:false) shows as stopped.
+function botStatusChip(b) {
+  if (!b) return '⚪ بدون بوت';
+  if (b.managed_by_leader) return b.running ? '🟢 تحت قيادة الريس' : '🔴 واقف';
+  return b.running ? '🟢 شغال' : '🔴 واقف';
+}
+
 // Unified Employees view: every agent + its live bot + current task + last Telegram activity
 async function loadEmployees() {
   const el = document.getElementById('employeesList');
@@ -229,7 +238,7 @@ async function loadEmployees() {
               ${a.is_leader ? `<span class="chip" style="background:var(--amber);color:#451a03">${I18N[lang].leader}</span>` : ''}
               <span class="chip">${a.status === 'working' ? '🟢 شغال' : '⚪ فاضي'}</span>
               <div class="muted">${esc(a.role || '')}</div>
-              <div class="muted">🤖 ${b ? `@${esc(b.username || '—')} ${b.running ? '🟢 شغال' : '🔴 واقف'} · آخر فحص قبل ${b.last_poll_age_s < 0 ? '—' : b.last_poll_age_s + 'ث'}` : '⚪ بدون بوت'}</div>
+              <div class="muted">🤖 ${b ? `@${esc(b.username || '—')} ${botStatusChip(b)}${b.polling !== false ? ` · آخر فحص قبل ${b.last_poll_age_s < 0 ? '—' : b.last_poll_age_s + 'ث'}` : ''}` : '⚪ بدون بوت'}</div>
               <div class="muted">📌 التاسك الحالية: ${current ? esc(current.title) + ` (${esc(current.status)})` : '—'}</div>
               <div class="muted">💬 آخر نشاط تليجرام: ${lastLog ? esc(lastLog.content.slice(0, 120)) : '—'}</div>
             </div>
@@ -245,7 +254,7 @@ async function loadEmployees() {
         <div class="mem-item">
           <div>
             <b>🤖 ${b.username ? '@' + esc(b.username) : esc(b.agent_name || 'Bot')}</b>
-            <span class="chip">${b.running ? '🟢 شغال' : '🔴 واقف'}</span>
+            <span class="chip">${botStatusChip(b)}</span>
             <div class="muted">${esc(b.mask || '')}</div>
           </div>
         </div>
@@ -529,7 +538,7 @@ async function loadTgHub() {
           <div>
             <b>🤖 ${b.username ? '@' + esc(b.username) : esc(b.agent_name || 'Bot')}</b>
             ${b.is_leader ? ' <span class="chip" style="background:var(--amber);color:#451a03">Leader</span>' : ''}
-            <span class="chip">${b.running ? '🟢 شغال' : '🔴 واقف'}</span>
+            <span class="chip">${botStatusChip(b)}</span>
             <div class="muted">${b.agent_name ? 'الجندي: ' + esc(b.agent_name) + ' · ' : ''}${esc(b.mask || '')}</div>
           </div>
         </div>
