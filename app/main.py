@@ -208,14 +208,16 @@ def upload_commander_avatar(payload: CommanderAvatarUpload):
 def health():
     # In-memory only: Render kills the instance when this check takes >5s,
     # and a Turso round-trip can exceed that on the starved free tier.
-    summary = multi_bot.get_agent_summary()
+    stats = db.get_db_stats()
+    with db.connect() as conn:
+        leader_row = conn.execute("SELECT name FROM agents WHERE is_leader = 1").fetchone()
     bots = multi_bot.get_bots_status() if demo_mode.integrations_enabled() else []
     return {
         "status": "ok",
         "demo_mode": demo_mode.is_demo_mode(),
         "integrations_enabled": demo_mode.integrations_enabled(),
-        "agents": summary["agents"],
-        "leader": summary["leader"],
+        "agents": stats["agents"],
+        "leader": leader_row["name"] if leader_row else None,
         "bots_running": sum(1 for b in bots if b["running"]),
         "bots_total": len(bots),
     }
