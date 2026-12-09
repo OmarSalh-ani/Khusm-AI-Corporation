@@ -41,9 +41,10 @@ Copy `.env.example` to `.env`. Defaults:
 - `KHUSM_DEMO_MODE=true`
 - `INTEGRATIONS_ENABLED=false` (no Telegram polling, no external LLM execution)
 
-## Development
+## Repository
 
-- Branch: `feature/khusm-corporation-v1`
+- **GitHub:** https://github.com/OmarSalh-ani/Khusm-AI-Corporation
+- Development branch: `feature/khusm-corporation-v1`
 - Progress tracker: `PROGRESS.md`
 - Architecture: `docs/ARCHITECTURE.md`
 
