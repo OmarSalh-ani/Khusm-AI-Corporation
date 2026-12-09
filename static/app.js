@@ -570,13 +570,27 @@ async function addSkillItem() {
 async function toggleSkill(id, enabled) { await api(`/api/skills/${id}`, 'PUT', { enabled }); loadSkills(); }
 async function delSkill(id) { await api(`/api/skills/${id}`, 'DELETE'); loadSkills(); }
 
+let loadAllRetryTimer = null;
 async function loadAll() {
+  // Load every section independently: one failing request (e.g. a 502 while
+  // the free Render instance wakes up) must not blank the whole UI.
+  const results = await Promise.allSettled([loadCommander(), loadProviders(), loadStats(), loadAgents(), loadMemory(), loadSkills(), loadTasks(), loadApprovals(), loadLogs(), loadUsage(), loadTgHub(), loadConnections()]);
+  let failed = results.filter(r => r.status === 'rejected').length;
   try {
-    await Promise.all([loadCommander(), loadProviders(), loadStats(), loadAgents(), loadMemory(), loadSkills(), loadTasks(), loadApprovals(), loadLogs(), loadUsage(), loadTgHub(), loadConnections()]);
     await loadHalls();
   } catch (e) {
-    console.warn('Backend offline — booting Live 3D Military Base Showcase:', e);
+    console.warn('loadHalls failed:', e);
+    failed += 1;
+  }
+  const total = results.length + 1;
+  if (failed === total) {
+    console.warn('Backend offline — booting Live 3D Military Base Showcase');
     bootLive3DShowcase();
+    return;
+  }
+  if (failed > 0 && !loadAllRetryTimer) {
+    console.warn('Some sections failed to load (' + failed + '/' + total + '), retrying in 5s…');
+    loadAllRetryTimer = setTimeout(() => { loadAllRetryTimer = null; loadAll(); }, 5000);
   }
 }
 
