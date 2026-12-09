@@ -25,6 +25,25 @@
   let diagUiAt = 0;
   const NAV = { xmin: -26, xmax: 26, zmin: -18, zmax: 18 };
 
+  const ENTRY = { x: 0, z: 14.2 };
+  const WALK_SPEED = 2.6;
+
+  const HALL_TO_DEPT = {
+    'Claims': 'claims',
+    'Medical Approvals': 'medical',
+    'Call Center': 'call',
+    'Provider Network': 'provider',
+    'Account Management': 'accounts',
+    'Human Resources': 'hr',
+    'Pricelist Management': 'pricelist',
+    'Research and Development': 'rnd',
+    'Software Engineering': 'engineering',
+    'Medicard': 'medicard',
+    'Executive Office': 'executive',
+    'Reception': 'reception',
+    'Cafeteria': 'cafeteria',
+  };
+
   const DEPT_LAYOUT = [
     { key: 'claims', label: 'Claims', x: -14, z: 6, color: 0x087f70, desks: 3 },
     { key: 'medical', label: 'Medical Approvals', x: -7, z: 6, color: 0x10b981, desks: 3 },
@@ -104,7 +123,7 @@
     scene.add(g);
   }
 
-  function buildWorkstation(x, z, rotY, accent, screens) {
+  function buildWorkstation(x, z, rotY, accent, deptKey) {
     const grp = new THREE.Group();
     grp.position.set(x, 0, z);
     grp.rotation.y = rotY;
@@ -130,7 +149,6 @@
     );
     face.position.set(0, 0, 0.025);
     monitor.add(face);
-    screens.push(face);
 
     const chair = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.06, 0.5), metal);
     chair.position.set(0, 0.42, 0.55);
@@ -140,7 +158,7 @@
     grp.add(back);
 
     scene.add(grp);
-    deskSlots.push({ x, z, color: accent, screens });
+    deskSlots.push({ x, z: z + 0.55, color: accent, screen: face, deptKey });
   }
 
   function buildGlassPartition(x, z, w, h, rotY) {
@@ -274,13 +292,13 @@
       );
       signMesh.position.set(d.x, 2.4, d.z - 2.8);
       scene.add(signMesh);
-      const screens = [];
       for (let i = 0; i < d.desks; i++) {
         const ox = (i - (d.desks - 1) / 2) * 1.8;
-        buildWorkstation(d.x + ox, d.z + 1.2, Math.PI, d.color, screens);
+        buildWorkstation(d.x + ox, d.z + 1.2, Math.PI, d.color, d.key);
       }
-      d.screens = screens;
     });
+    deskSlots.push({ x: -1.5, z: -11.5, color: BRAND.emerald, screen: null, deptKey: 'executive' });
+    deskSlots.push({ x: 1.5, z: -11.5, color: BRAND.emerald, screen: null, deptKey: 'executive' });
 
     buildSharedFacilities();
     [[-20, 15], [20, 15], [-20, -8], [20, -8], [0, 10], [-10, 0], [10, 0]].forEach(([px, pz], i) => addPlant(px, pz, 0.85 + (i % 3) * 0.15));
@@ -509,6 +527,49 @@
     accentLight.color.setHex(c);
   }
 
+  function hallToDept(hallName) {
+    if (!hallName) return null;
+    if (HALL_TO_DEPT[hallName]) return HALL_TO_DEPT[hallName];
+    const lower = hallName.toLowerCase();
+    const hit = Object.keys(HALL_TO_DEPT).find(k => k.toLowerCase() === lower || lower.includes(k.toLowerCase().split(' ')[0]));
+    return hit ? HALL_TO_DEPT[hit] : null;
+  }
+
+  function pickDesk(agent) {
+    const deptKey = hallToDept(agent.hall_name) || DEPT_LAYOUT[(agent.hall_id || agent.id) % DEPT_LAYOUT.length]?.key;
+    const pool = deskSlots.filter(s => s.deptKey === deptKey);
+    if (pool.length) return pool[(agent.id || 0) % pool.length];
+    const zone = DEPT_LAYOUT.find(d => d.key === deptKey) || DEPT_LAYOUT[0];
+    return { x: zone.x, z: zone.z + 1.75, color: zone.color, screen: null, deptKey };
+  }
+
+  function shouldBeWorking(agent) {
+    return !!(agent.is_leader || agent._force_work || agent.status === 'working');
+  }
+
+  function resolveDestination(agent, loungeIdx) {
+    const working = shouldBeWorking(agent);
+    if (agent.is_leader) {
+      return { x: 0, z: -12.5, rot: 0, activity: 'working', slot: null };
+    }
+    if (!working) {
+      const ls = loungeSlots[loungeIdx % loungeSlots.length];
+      return { x: ls.x, z: ls.z, rot: Math.PI, activity: 'break', slot: null };
+    }
+    const desk = pickDesk(agent);
+    return { x: desk.x, z: desk.z, rot: Math.PI, activity: 'working', slot: desk };
+  }
+
+  function updateDeskMonitor(slot, agent, working) {
+    if (!slot || !slot.screen) return;
+    const t = texMonitor(
+      agent.current_task || agent.job_title || agent.role || 'Focus work',
+      working ? 'working' : 'idle',
+      slot.color || BRAND.teal
+    );
+    slot.screen.material = new THREE.MeshBasicMaterial({ map: t });
+  }
+
   function syncSoldiers(agents) {
     if (!initialized) init();
     if (!scene) return;
@@ -519,27 +580,18 @@
     let loungeIdx = 0;
     agents.forEach((a, i) => {
       const rig = createEmployee(a, i);
-      const slot = deskSlots[i % deskSlots.length] || { x: 0, z: 0, color: BRAND.teal, screens: [] };
-      const working = a.is_leader || a.status === 'working';
-      if (slot.screens) {
-        const t = texMonitor(a.current_task || a.role || a.job_title || 'Focus work', working ? 'working' : 'idle', slot.color);
-        (slot.screens || []).forEach(m => { m.material = new THREE.MeshBasicMaterial({ map: t }); });
-      }
-      if (a.is_leader) {
-        rig.targetPos.set(0, 0, -12.5);
-        rig.group.rotation.y = 0;
-        rig.state = 'working';
-      } else if (working) {
-        rig.targetPos.set(slot.x, 0, slot.z + 0.55);
-        rig.group.rotation.y = Math.PI;
-        rig.state = 'working';
-      } else {
-        const ls = loungeSlots[loungeIdx++ % loungeSlots.length];
-        rig.targetPos.set(ls.x, 0, ls.z);
-        rig.state = 'break';
-        rig.mug.visible = true;
-      }
-      rig.group.position.copy(rig.targetPos);
+      const dest = resolveDestination(a, loungeIdx);
+      if (dest.activity === 'break') loungeIdx++;
+      const working = dest.activity === 'working';
+      updateDeskMonitor(dest.slot, a, working);
+
+      rig.targetPos.set(dest.x, 0, dest.z);
+      rig.faceRot = dest.rot;
+      rig.activity = dest.activity;
+      rig.state = 'walking';
+      rig.mug.visible = dest.activity === 'break';
+      rig.group.position.set(ENTRY.x, 0, ENTRY.z);
+      rig.group.rotation.y = Math.atan2(dest.x - ENTRY.x, dest.z - ENTRY.z);
       scene.add(rig.group);
 
       if (labelsContainer) {
@@ -642,15 +694,36 @@
     employeeRigs.forEach(rig => {
       const tp = rig.targetPos;
       const c = clampNav(tp.x, tp.z);
-      rig.group.position.x = THREE.MathUtils.lerp(rig.group.position.x, c.x, Math.min(1, dt * 3));
-      rig.group.position.z = THREE.MathUtils.lerp(rig.group.position.z, c.z, Math.min(1, dt * 3));
+      const px = rig.group.position.x;
+      const pz = rig.group.position.z;
+      const dx = c.x - px;
+      const dz = c.z - pz;
+      const dist = Math.hypot(dx, dz);
+
+      if (rig.state === 'walking' && dist > 0.35) {
+        const step = Math.min(dist, WALK_SPEED * dt);
+        rig.group.position.x += (dx / dist) * step;
+        rig.group.position.z += (dz / dist) * step;
+        rig.group.rotation.y = Math.atan2(dx, dz);
+        rig.legs.forEach((leg, li) => {
+          leg.rotation.x = Math.sin(clock.getElapsedTime() * 9 + li * Math.PI) * 0.55;
+        });
+      } else if (rig.state === 'walking') {
+        rig.group.position.x = c.x;
+        rig.group.position.z = c.z;
+        rig.group.rotation.y = rig.faceRot ?? Math.PI;
+        rig.state = rig.activity || 'working';
+        rig.legs.forEach(leg => { leg.rotation.x = 0; });
+      } else if (dist > 0.5 && rig.state !== 'greeting') {
+        rig.state = 'walking';
+      }
 
       if (rig.state === 'greeting') {
         rig.greetTimer -= dt;
         rig.armR.rotation.x = THREE.MathUtils.lerp(rig.armR.rotation.x, -1.6, 0.18);
         rig.armR.rotation.z = 0.35;
         if (rig.greetTimer <= 0) {
-          rig.state = rig.agent.status === 'working' ? 'working' : 'break';
+          rig.state = rig.activity === 'break' ? 'break' : 'working';
           rig.mug.visible = rig.state === 'break';
           if (rig.bubbleEl) rig.bubbleEl.classList.remove('show');
         }

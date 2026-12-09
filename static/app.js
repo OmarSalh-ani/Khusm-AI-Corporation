@@ -152,10 +152,9 @@ async function loadHalls() {
 function selectHall(id) {
   activeHallId = id;
   const h = halls.find(x => String(x.id) === String(id));
-  const filtered = id === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(id));
   {
     scene3D().setHallTheme(h ? h.accent_color : '#087F70');
-    scene3D().syncSoldiers(filtered);
+    syncHeadquarters3D();
   }
   loadHalls();
 }
@@ -167,14 +166,42 @@ async function addHallPrompt() {
   await loadHalls();
 }
 
+async function enrichAgentsFor3D(list) {
+  if (!list.length) return list;
+  const [tasks, officeTime] = await Promise.all([
+    api('/api/tasks').catch(() => []),
+    api('/api/office-time').catch(() => ({ is_work_hours: true })),
+  ]);
+  const hallById = Object.fromEntries((halls.length ? halls : await api('/api/halls').catch(() => [])).map(h => [h.id, h]));
+  return list.map(a => {
+    const hall = hallById[a.hall_id];
+    const activeTask = tasks.find(t => t.assignee_agent_id === a.id && isActiveTaskStatus(t.status));
+    const onTask = !!activeTask;
+    const simulatedShift = a.employee_type === 'simulated' && officeTime.is_work_hours;
+    const forceWork = a.is_leader || a.status === 'working' || onTask || simulatedShift;
+    return {
+      ...a,
+      hall_name: hall?.name || a.hall_name || '',
+      current_task: activeTask?.title || a.current_task || '',
+      status: forceWork ? 'working' : a.status,
+      _force_work: forceWork,
+    };
+  });
+}
+
+async function syncHeadquarters3D() {
+  const base = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
+  const enriched = await enrichAgentsFor3D(base);
+  scene3D().syncSoldiers(enriched);
+}
+
 async function loadAgents() {
   agents = await api('/api/agents');
   const leader = agents.find(a => a.is_leader);
-  document.getElementById('topLeader').textContent = leader ? `⭐ ${leader.rank || 'General'} ${leader.name}` : '⭐ —';
-  document.getElementById('officeSubtitle').textContent = `${agents.length} soldiers on duty`;
+  document.getElementById('topLeader').textContent = leader ? `⭐ ${leader.job_title || leader.rank || ''} ${leader.name}` : '⭐ —';
+  document.getElementById('officeSubtitle').textContent = `${agents.length} employees · walk-in from reception during work hours`;
 
-  const visibleSoldiers = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
-  scene3D().syncSoldiers(visibleSoldiers);
+  await syncHeadquarters3D();
 
   const tgBotAgent = document.getElementById('tg-bot-agent');
   if (tgBotAgent) {
@@ -463,9 +490,14 @@ async function addTask() {
   scene3D().triggerSalute(assignee ? [Number(assignee)] : null, 'Task received ✓');
   loadTasks();
   loadStats();
+  loadAgents();
 }
 
-async function setTask(id, status) { await api(`/api/tasks/${id}`, 'PATCH', { status }); loadTasks(); }
+async function setTask(id, status) {
+  await api(`/api/tasks/${id}`, 'PATCH', { status });
+  loadTasks();
+  loadAgents();
+}
 
 async function dispatchTask(id) {
   try {
@@ -742,8 +774,7 @@ function bootLive3DShowcase() {
               onclick="selectHall(${h.id})">${h.icon} ${h.name_ar} (${h.soldier_count})</button>
     `).join('');
   }
-  const visible = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
-  scene3D().syncSoldiers(visible);
+  syncHeadquarters3D();
   setTimeout(() => scene3D().triggerSalute(null, 'مرحباً بكم في Khusm AI 👋'), 1200);
 }
 
