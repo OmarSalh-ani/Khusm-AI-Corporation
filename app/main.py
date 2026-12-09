@@ -642,7 +642,7 @@ async def dispatch_task(task_id: int):
     if not row:
         raise HTTPException(status_code=404, detail="Task not found")
     if not row["assignee_agent_id"]:
-        raise HTTPException(status_code=400, detail="Task has no assignee — assign a soldier first")
+        raise HTTPException(status_code=400, detail="Task has no assignee — assign an employee first")
     token = (row["telegram_bot_token"] or "").strip()
     if not token or token == "***":
         raise HTTPException(status_code=400, detail=f"Assignee {row['assignee_name']} has no Telegram bot token")
@@ -784,7 +784,7 @@ def usage():
 def list_halls():
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT h.*, (SELECT COUNT(*) FROM agents a WHERE a.hall_id = h.id) AS soldier_count "
+            "SELECT h.*, (SELECT COUNT(*) FROM agents a WHERE a.hall_id = h.id) AS employee_count "
             "FROM halls h ORDER BY h.id"
         ).fetchall()
     return [dict(r) for r in rows]

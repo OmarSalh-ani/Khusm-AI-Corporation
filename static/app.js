@@ -6,7 +6,19 @@ let activeHallId = 'all';
 let appConfig = { demo_mode: true, integrations_enabled: false };
 
 function scene3D() {
-  return window.Khusm3D || window.Army3D || { syncSoldiers() {}, triggerSalute() {}, setCommanderAvatar() {}, setHallTheme() {}, focusCamera() {} };
+  const s = window.Khusm3D || window.Army3D || {};
+  return {
+    syncEmployees: (a) => (s.syncEmployees || s.syncSoldiers || (() => {}))(a),
+    syncSoldiers: (a) => (s.syncEmployees || s.syncSoldiers || (() => {}))(a),
+    triggerGreeting: (ids, msg) => (s.triggerGreeting || s.triggerSalute || (() => {}))(ids, msg),
+    triggerSalute: (ids, msg) => (s.triggerGreeting || s.triggerSalute || (() => {}))(ids, msg),
+    setCeoAvatar: (url) => (s.setCommanderAvatar || (() => {}))(url),
+    setCommanderAvatar: (url) => (s.setCommanderAvatar || (() => {}))(url),
+    setHallTheme: s.setHallTheme || (() => {}),
+    focusCamera: s.focusCamera || (() => {}),
+    followEmployee: s.followEmployee || (() => {}),
+    setQuality: s.setQuality || (() => {}),
+  };
 }
 
 function toggleHqFullscreen() {
@@ -19,27 +31,29 @@ function toggleHqFullscreen() {
 const I18N = {
   ar: {
     brandTitle: 'Khusm AI Corporation', brandSub: 'المقر الافتراضي • قاعدة بيانات واحدة',
-    navOverview: 'المقر الرئيسي 3D', navAgents: 'الموظفون والوكلاء', navEmployees: 'الموظفين', navMemory: 'المعرفة المؤسسية',
+    navOverview: 'المقر الرئيسي 3D', navAgents: 'الموظفون', navEmployees: 'سجل الموظفين', navMemory: 'المعرفة المؤسسية',
     navKanban: 'لوحة المهام', navApprovals: 'الموافقات', navSettings: 'الإعدادات', navLogs: 'السجلات والاستهلاك',
-    theme: 'المظهر', refresh: 'تحديث', office2d: 'المكتب الحي 2D',
-    chatTitle: 'محادثة مع الريس (بالميموري الموحد)', verifyLabel: 'تحقق متقاطع', send: 'إرسال',
-    agentsTitle: 'إدارة الوكلاء', addAgent: 'إضافة وكيل', memoryTitle: 'خزنة الميموري الموحد (FTS5)',
+    theme: 'المظهر', refresh: 'تحديث', office2d: 'المقر الافتراضي 3D',
+    chatTitle: 'محادثة مع المدير التنفيذي', verifyLabel: 'تحقق متقاطع', send: 'إرسال',
+    agentsTitle: 'إدارة الموظفين', addAgent: 'إضافة موظف', memoryTitle: 'خزنة الميموري الموحد (FTS5)',
+    saluteAll: 'تحية صباحية للفريق',
     exportDb: 'تصدير قاعدة البيانات JSON', save: 'حفظ', kanbanTitle: 'لوحة المهام (Attention Board)',
     add: 'إضافة', approvalsTitle: 'طابور الموافقات (تليجرام + الداشبورد)',
     logsTitle: 'السجلات الحية', usageTitle: 'الاستهلاك والتكلفة',
-    leader: '👑 الريس', makeLeader: 'عيّن ريس', edit: 'تعديل', del: 'حذف'
+    leader: '👔 المدير التنفيذي', makeLeader: 'تعيين كمدير تنفيذي', edit: 'تعديل', del: 'حذف'
   },
   en: {
     brandTitle: 'Khusm AI Corporation', brandSub: 'Virtual HQ • Single SQLite DB',
-    navOverview: 'Headquarters 3D', navAgents: 'Employees & Agents', navEmployees: 'Employees', navMemory: 'Corporate Memory',
+    navOverview: 'Headquarters 3D', navAgents: 'Employees', navEmployees: 'Employee directory', navMemory: 'Corporate Memory',
     navKanban: 'Tasks', navApprovals: 'Approvals', navSettings: 'Settings', navLogs: 'Logs & Usage',
-    theme: 'Theme', refresh: 'Refresh', office2d: '2D Live Office',
-    chatTitle: 'Chat with Leader (Unified Memory)', verifyLabel: 'Cross-Verify', send: 'Send',
-    agentsTitle: 'Agents Roster', addAgent: 'Add Agent', memoryTitle: 'Unified Memory Vault (FTS5)',
+    theme: 'Theme', refresh: 'Refresh', office2d: 'Virtual headquarters 3D',
+    chatTitle: 'Chat with CEO (unified memory)', verifyLabel: 'Cross-Verify', send: 'Send',
+    agentsTitle: 'Employee management', addAgent: 'Add employee', memoryTitle: 'Unified Memory Vault (FTS5)',
+    saluteAll: 'Morning team greeting',
     exportDb: 'Export Single DB JSON', save: 'Save', kanbanTitle: 'Attention Board (Kanban)',
     add: 'Add', approvalsTitle: 'Approvals Queue (Telegram + Web)',
     logsTitle: 'Live Logs', usageTitle: 'Usage & Cost',
-    leader: '👑 Leader', makeLeader: 'Set Leader', edit: 'Edit', del: 'Delete'
+    leader: '👔 CEO', makeLeader: 'Set as CEO', edit: 'Edit', del: 'Delete'
   }
 };
 
@@ -100,7 +114,7 @@ async function loadStats() {
   badge.textContent = s.pending_approvals;
 
   document.getElementById('kpiGrid').innerHTML = `
-    <div class="kpi"><div class="label">👥 Agents</div><div class="val">${s.agents}</div><div class="sub">1 Leader + ${Math.max(0, s.agents - 1)} Specialists</div></div>
+    <div class="kpi"><div class="label">👥 Employees</div><div class="val">${s.agents}</div><div class="sub">CEO + ${Math.max(0, s.agents - 1)} team members</div></div>
     <div class="kpi"><div class="label">🧠 Unified Memory</div><div class="val">${s.memories}</div><div class="sub">FTS5 Searchable</div></div>
     <div class="kpi"><div class="label">📋 Tasks</div><div class="val">${s.tasks}</div><div class="sub">Attention Board</div></div>
     <div class="kpi"><div class="label">✅ Pending Approvals</div><div class="val" style="color:${s.pending_approvals ? 'var(--amber)' : 'var(--green)'}">${s.pending_approvals}</div><div class="sub">Total: ${s.approvals}</div></div>
@@ -110,8 +124,8 @@ async function loadStats() {
 
 async function loadCommander() {
   const c = await api('/api/commander');
-  document.getElementById('commanderName').textContent = c.name || 'القائد الأعلى';
-  document.getElementById('commanderTitle').textContent = c.title || 'Supreme Commander';
+  document.getElementById('commanderName').textContent = c.name || 'Elmistro';
+  document.getElementById('commanderTitle').textContent = c.title || 'Chief Executive Officer';
   const box = document.getElementById('commanderAvatarBox');
   if (c.avatar_url) {
     box.innerHTML = `<img src="${esc(c.avatar_url)}?t=${Date.now()}" style="width:100%;height:100%;object-fit:cover">`;
@@ -126,7 +140,7 @@ async function uploadCommanderPhoto(input) {
   reader.onload = async () => {
     await api('/api/commander/avatar', 'POST', { data_url: reader.result });
     await loadCommander();
-    scene3D().triggerSalute(null, 'Welcome to Khusm AI Corporation 👋');
+    scene3D().triggerGreeting(null, 'Welcome to Khusm AI Corporation 👋');
   };
   reader.readAsDataURL(file);
 }
@@ -135,11 +149,11 @@ async function loadHalls() {
   halls = await api('/api/halls');
   const tabs = document.getElementById('hallTabs');
   if (tabs) {
-    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل القاعدة (${agents.length})</button>`;
+    const allBtn = `<button class="btn ${activeHallId === 'all' ? '' : 'ghost'}" onclick="selectHall('all')">🌐 كل المقر (${agents.length})</button>`;
     const hBtns = halls.map(h => `
       <button class="btn ${String(activeHallId) === String(h.id) ? '' : 'ghost'}"
               style="${String(activeHallId) === String(h.id) ? `background:${h.accent_color};color:#052e16` : ''}"
-              onclick="selectHall(${h.id})">${esc(h.icon)} ${esc(lang === 'ar' ? (h.name_ar || h.name) : h.name)} (${h.soldier_count || 0})</button>
+              onclick="selectHall(${h.id})">${esc(h.icon)} ${esc(lang === 'ar' ? (h.name_ar || h.name) : h.name)} (${h.employee_count ?? h.soldier_count ?? 0})</button>
     `).join('');
     tabs.innerHTML = allBtn + hBtns;
   }
@@ -192,7 +206,7 @@ async function enrichAgentsFor3D(list) {
 async function syncHeadquarters3D() {
   const base = activeHallId === 'all' ? agents : agents.filter(a => String(a.hall_id) === String(activeHallId));
   const enriched = await enrichAgentsFor3D(base);
-  scene3D().syncSoldiers(enriched);
+  scene3D().syncEmployees(enriched);
 }
 
 async function loadAgents() {
@@ -205,13 +219,13 @@ async function loadAgents() {
 
   const tgBotAgent = document.getElementById('tg-bot-agent');
   if (tgBotAgent) {
-    tgBotAgent.innerHTML = '<option value="">ربط بجندي (اختياري)</option>' + agents.map(a => `<option value="${a.id}">${esc(a.rank || 'Captain')} ${esc(a.name)}</option>`).join('');
+    tgBotAgent.innerHTML = '<option value="">ربط بموظف (اختياري)</option>' + agents.map(a => `<option value="${a.id}">${esc(a.job_title || a.rank || '')} ${esc(a.name)}</option>`).join('');
   }
 
   // Group-feed send box agent dropdown
   const gfAgent = document.getElementById('gf-agent');
   if (gfAgent) {
-    gfAgent.innerHTML = agents.map(a => `<option value="${a.id}">${esc(a.rank || 'Captain')} ${esc(a.name)}</option>`).join('');
+    gfAgent.innerHTML = agents.map(a => `<option value="${a.id}">${esc(a.job_title || a.rank || '')} ${esc(a.name)}</option>`).join('');
   }
 
   // Agents Roster
@@ -237,8 +251,7 @@ async function loadAgents() {
   sel.innerHTML = '<option value="">Unassigned</option>' + agents.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
 }
 
-// Bot status chip: a managed soldier is NOT "stopped" — it is alive under
-// the Leader's command (only the Leader polls; soldiers work through him).
+// Bot status chip for linked employee bots (integrations disabled in demo mode).
 // Only a failed token (running:false) shows as stopped.
 function botStatusChip(b) {
   if (!b) return '⚪ بدون بوت';
@@ -356,7 +369,7 @@ async function saveAgent() {
 }
 
 async function makeLeader(id) { await api(`/api/agents/${id}/make-leader`, 'POST'); loadAll(); }
-async function delAgent(id) { if (!confirm('Delete agent?')) return; await api(`/api/agents/${id}`, 'DELETE'); loadAll(); }
+async function delAgent(id) { if (!confirm('Remove this employee?')) return; await api(`/api/agents/${id}`, 'DELETE'); loadAll(); }
 
 // Unified Memory
 async function loadMemory() {
@@ -487,7 +500,7 @@ async function addTask() {
     status: 'new',
   });
   document.getElementById('t-title').value = '';
-  scene3D().triggerSalute(assignee ? [Number(assignee)] : null, 'Task received ✓');
+  scene3D().triggerGreeting(assignee ? [Number(assignee)] : null, 'Task received ✓');
   loadTasks();
   loadStats();
   loadAgents();
@@ -545,7 +558,7 @@ async function addApproval() {
 
 async function decide(id, action) {
   await api(`/api/approvals/${id}/${action}`, 'POST');
-  if (action === 'approve') scene3D().triggerSalute(null, 'Approval recorded ✓');
+  if (action === 'approve') scene3D().triggerGreeting(null, 'Approval recorded ✓');
   loadApprovals(); loadStats();
 }
 
@@ -559,7 +572,7 @@ async function sendChat() {
   const box = document.getElementById('chatLog');
   box.innerHTML += `<div class="msg user"><b>You:</b> ${esc(message)}</div>`;
   const r = await api('/api/chat', 'POST', { message, verify });
-  scene3D().triggerSalute(r.salute_agents || null, 'Acknowledged ✓');
+  scene3D().triggerGreeting(r.salute_agents || null, 'Acknowledged ✓');
   let extra = '';
   if (r.failover_used) extra += `\n⚠️ Quota Relay used (${r.provider}/${r.model})`;
   if (r.handoffs && r.handoffs.length) extra += r.handoffs.map(h => `\n↪️ [${h.agent}]: ${h.reply}`).join('');
@@ -606,7 +619,7 @@ async function loadTgHub() {
       <div class="mem-item">
         <div>
           <b>🤖 ${esc(b.name)}</b> <span class="chip">${esc(b.status)}</span>
-          <div class="muted">${b.username ? '@' + esc(b.username) : ''} ${b.agent_name ? '· الجندي: ' + esc(b.agent_name) : ''} ${b.group_chat_id ? '· Group: ' + esc(b.group_chat_id) : ''}</div>
+          <div class="muted">${b.username ? '@' + esc(b.username) : ''} ${b.agent_name ? '· الموظف: ' + esc(b.agent_name) : ''} ${b.group_chat_id ? '· Group: ' + esc(b.group_chat_id) : ''}</div>
         </div>
         <div class="row">
           <button class="btn ghost" onclick="verifyTgBot(${b.id})">فحص</button>
@@ -624,9 +637,9 @@ async function loadTgHub() {
         <div class="mem-item">
           <div>
             <b>🤖 ${b.username ? '@' + esc(b.username) : esc(b.agent_name || 'Bot')}</b>
-            ${b.is_leader ? ' <span class="chip" style="background:var(--amber);color:#451a03">Leader</span>' : ''}
+            ${b.is_leader ? ' <span class="chip" style="background:var(--amber);color:#451a03">CEO</span>' : ''}
             <span class="chip">${botStatusChip(b)}</span>
-            <div class="muted">${b.agent_name ? 'الجندي: ' + esc(b.agent_name) + ' · ' : ''}${esc(b.mask || '')}</div>
+            <div class="muted">${b.agent_name ? 'الموظف: ' + esc(b.agent_name) + ' · ' : ''}${esc(b.mask || '')}</div>
           </div>
         </div>
       `).join('') || '<div class="muted">لا توجد بوتات من متغيرات البيئة.</div>';
@@ -689,7 +702,7 @@ async function sendGroupMessage() {
   const agentId = document.getElementById('gf-agent').value;
   const inp = document.getElementById('gf-text');
   const text = inp.value.trim();
-  if (!agentId || !text) return alert('اختار الجندي واكتب الرسالة');
+  if (!agentId || !text) return alert('اختار الموظف واكتب الرسالة');
   try {
     await api('/api/telegram-hub/send', 'POST', { agent_id: Number(agentId), text });
     inp.value = '';
@@ -736,15 +749,15 @@ async function verifyConn(id) {
 async function delConn(id) { await api(`/api/connections/${id}`, 'DELETE'); loadConnections(); }
 
 const DEMO_HALLS = [
-  { id: 1, name: 'Executive Office', name_ar: 'مكتب الرئيس التنفيذي', icon: '👔', accent_color: '#087F70', soldier_count: 2 },
-  { id: 2, name: 'Claims', name_ar: 'المطالبات', icon: '📋', accent_color: '#087F70', soldier_count: 2 },
-  { id: 3, name: 'Medical Approvals', name_ar: 'الموافقات الطبية', icon: '🏥', accent_color: '#10B981', soldier_count: 2 },
-  { id: 4, name: 'Call Center', name_ar: 'مركز الاتصال', icon: '📞', accent_color: '#06b6d4', soldier_count: 2 },
-  { id: 5, name: 'Software Engineering', name_ar: 'هندسة البرمجيات', icon: '💻', accent_color: '#22c55e', soldier_count: 3 },
-  { id: 6, name: 'Medicard', name_ar: 'ميديكارد', icon: '💳', accent_color: '#ec4899', soldier_count: 2 },
+  { id: 1, name: 'Executive Office', name_ar: 'مكتب الرئيس التنفيذي', icon: '👔', accent_color: '#087F70', employee_count: 2 },
+  { id: 2, name: 'Claims', name_ar: 'المطالبات', icon: '📋', accent_color: '#087F70', employee_count: 2 },
+  { id: 3, name: 'Medical Approvals', name_ar: 'الموافقات الطبية', icon: '🏥', accent_color: '#10B981', employee_count: 2 },
+  { id: 4, name: 'Call Center', name_ar: 'مركز الاتصال', icon: '📞', accent_color: '#06b6d4', employee_count: 2 },
+  { id: 5, name: 'Software Engineering', name_ar: 'هندسة البرمجيات', icon: '💻', accent_color: '#22c55e', employee_count: 3 },
+  { id: 6, name: 'Medicard', name_ar: 'ميديكارد', icon: '💳', accent_color: '#ec4899', employee_count: 2 },
 ];
 
-const DEMO_SOLDIERS = [
+const DEMO_EMPLOYEES = [
   { id: 1, name: 'Elmistro', job_title: 'CEO', rank: 'CEO', role: 'Executive leadership', is_leader: true, hall_id: 1, status: 'working', employee_type: 'human' },
   { id: 2, name: 'Layla Farouk', job_title: 'Chief of Staff', rank: 'Director', role: 'Executive operations', is_leader: false, hall_id: 1, status: 'working', employee_type: 'simulated' },
   { id: 3, name: 'Sara Hassan', job_title: 'Claims Manager', rank: 'Manager', role: 'Claims processing', is_leader: false, hall_id: 2, status: 'working', employee_type: 'simulated' },
@@ -761,7 +774,7 @@ const DEMO_SOLDIERS = [
 
 function bootLive3DShowcase() {
   halls = DEMO_HALLS;
-  agents = DEMO_SOLDIERS;
+  agents = DEMO_EMPLOYEES;
   document.getElementById('topLeader').textContent = '👔 Elmistro (Showcase)';
   document.getElementById('topDbStats').textContent = '🏢 12 Employees · 6 Departments · 3D HQ';
   document.getElementById('officeSubtitle').textContent = 'Demo headquarters — backend offline, local 3D preview only';
@@ -771,11 +784,12 @@ function bootLive3DShowcase() {
     tabs.innerHTML = allBtn + halls.map(h => `
       <button class="btn ${String(activeHallId) === String(h.id) ? '' : 'ghost'}"
               style="${String(activeHallId) === String(h.id) ? `background:${h.accent_color};color:#052e16` : ''}"
-              onclick="selectHall(${h.id})">${h.icon} ${h.name_ar} (${h.soldier_count})</button>
+              onclick="selectHall(${h.id})">${h.icon} ${h.name_ar} (${h.employee_count ?? 0})</button>
     `).join('');
   }
   syncHeadquarters3D();
-  setTimeout(() => scene3D().triggerSalute(null, 'مرحباً بكم في Khusm AI 👋'), 1200);
+  scene3D().syncEmployees(agents);
+  setTimeout(() => scene3D().triggerGreeting(null, 'مرحباً بكم في Khusm AI 👋'), 1200);
 }
 
 async function loadAppConfig() {

@@ -41,7 +41,7 @@
     <header class="topbar">
       <div class="topbar-left">
         <span class="pill live" id="demoModePill">● DEMO</span>
-        <span class="pill leader" id="topLeader">👑 —</span>
+        <span class="pill leader" id="topLeader">👔 CEO —</span>
         <span class="pill" id="topDbStats">🗄️ —</span>
       </div>
       <div class="topbar-right">
@@ -54,7 +54,7 @@
     <main class="content">
       <!-- 1. OVERVIEW -->
       <section class="view active" id="view-overview">
-        <div class="commander-bar">
+        <div class="ceo-bar commander-bar">
           <div class="commander-avatar" id="commanderAvatarBox">👔</div>
           <div style="flex:1">
             <div style="font-weight:800;font-size:15px" id="commanderName">Elmistro — CEO</div>
@@ -88,7 +88,7 @@
         </div>
 
         <div class="card">
-          <h2>💬 <span data-i18n="chatTitle">محادثة مع الريس (بالميموري الموحد)</span></h2>
+            <h2>💬 <span data-i18n="chatTitle">محادثة مع المدير التنفيذي</span></h2>
           <div id="chatLog" class="chat-box"></div>
           <div class="row" style="margin-top:10px">
             <input id="chatInput" style="flex:1" placeholder="اكتب أمرك للريس… / Message the leader…" onkeydown="if(event.key==='Enter')sendChat()">
@@ -105,8 +105,8 @@
       <section class="view" id="view-agents">
         <div class="card">
           <h2>
-            <span>👥 <span data-i18n="agentsTitle">إدارة الوكلاء</span></span>
-            <button class="btn" onclick="openAgentModal()">＋ <span data-i18n="addAgent">إضافة وكيل</span></button>
+            <span>👥 <span data-i18n="agentsTitle">إدارة الموظفين</span></span>
+            <button class="btn" onclick="openAgentModal()">＋ <span data-i18n="addAgent">إضافة موظف</span></button>
           </h2>
           <div id="agentsList"></div>
         </div>
@@ -338,7 +338,7 @@
 <!-- Add / Edit Agent Modal -->
 <div class="modal-backdrop" id="agentModal">
   <div class="modal">
-    <h2 id="modalTitle">➕ إضافة وكيل</h2>
+    <h2 id="modalTitle">➕ إضافة موظف</h2>
     <input type="hidden" id="a-id">
     <label>Name / الاسم</label><input id="f-name" placeholder="e.g. Support">
     <div class="row">
@@ -389,7 +389,7 @@
 </div>
 
 <script src="/static/config.js?v=6"></script>
-<script src="/static/khusm3d.js?v=3"></script>
-<script src="/static/app.js?v=16"></script>
+<script src="/static/khusm3d.js?v=4"></script>
+<script src="/static/app.js?v=17"></script>
 </body>
 </html>

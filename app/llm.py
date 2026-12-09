@@ -142,7 +142,7 @@ async def _send_via_telegram_bot(agent: dict, messages: list) -> dict:
 
     if not token or token == "***":
         return {
-            "content": f"⚠️ الجندي ({name}) غير مربوط بتوكن بوت تليجرام بعد. أضف التوكن من تبويب (الجنود والرتب) أو Render Environment.",
+            "content": f"⚠️ الموظف ({name}) غير مربوط بتوكن بوت تليجرام بعد. أضف التوكن من تبويب الموظفين أو Render Environment.",
             "provider": "telegram",
             "model": "bot-relay",
             "tokens": 0,

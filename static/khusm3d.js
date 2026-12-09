@@ -570,7 +570,7 @@
     slot.screen.material = new THREE.MeshBasicMaterial({ map: t });
   }
 
-  function syncSoldiers(agents) {
+  function syncEmployees(agents) {
     if (!initialized) init();
     if (!scene) return;
     employeeRigs.forEach(r => scene.remove(r.group));
@@ -596,10 +596,10 @@
 
       if (labelsContainer) {
         const el = document.createElement('div');
-        el.className = 'soldier-label';
+        el.className = 'employee-label';
         el.id = 'emp-label-' + a.id;
-        const title = a.job_title || a.rank || a.role || 'Team Member';
-        el.innerHTML = `<div class="salute-bubble" id="emp-bubble-${a.id}">مرحباً! Welcome 👋</div>
+        const title = a.job_title || a.rank || a.role || 'Employee';
+        el.innerHTML = `<div class="greet-bubble" id="emp-bubble-${a.id}">مرحباً! Welcome 👋</div>
           <div class="s-name">${a.is_leader ? '⭐ ' : ''}${escHtml(a.name)} · ${escHtml(title)}</div>`;
         el.onclick = () => {
           if (window.openEmployeeProfile) window.openEmployeeProfile(a.id);
@@ -617,7 +617,7 @@
     return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
 
-  function triggerSalute(agentIds, message) {
+  function triggerGreeting(agentIds, message) {
     employeeRigs.forEach((rig, id) => {
       if (rig.isLeader) return;
       if (!agentIds || agentIds.includes(id)) {
@@ -770,8 +770,9 @@
   }
 
   const api = {
-    init, syncSoldiers, triggerSalute, setCommanderAvatar, setHallTheme, focusCamera,
-    syncEmployees: syncSoldiers, triggerGreeting: triggerSalute, setQuality, getDiagnostics, followEmployee,
+    init, syncEmployees, triggerGreeting, setCommanderAvatar, setCeoAvatar: setCommanderAvatar,
+    setHallTheme, focusCamera, setQuality, getDiagnostics, followEmployee,
+    syncSoldiers: syncEmployees, triggerSalute: triggerGreeting,
   };
   window.Khusm3D = api;
   window.Army3D = api;
