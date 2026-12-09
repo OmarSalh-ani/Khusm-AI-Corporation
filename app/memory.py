@@ -149,7 +149,7 @@ def list_memories(
             f"SELECT m.*, a.name AS agent_name FROM memory_items m "
             f"LEFT JOIN agents a ON a.id = m.agent_id {where} "
             f"ORDER BY m.importance DESC, m.id DESC LIMIT ?",
-            params,
+            tuple(params),
         ).fetchall()
     return [dict(r) for r in rows]
 

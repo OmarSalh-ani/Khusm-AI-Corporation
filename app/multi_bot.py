@@ -435,8 +435,10 @@ async def _poll_single_bot(bot_cfg: dict):
                         if text.startswith("/start"):
                             role_label = "الريس (قائد القاعدة ⭐)" if bot_cfg["is_leader"] else "جندي متخصص 🪖"
                             reply = f"🫡 أهلاً يا قائد! أنا @{status['username']} — {bot_cfg['agent_name']} ({role_label}) وجاهز للأوامر."
+                        elif bot_cfg["is_leader"]:
+                            reply = "🫡 تم استلام أمرك يا فندم! الريس بيوزّع المهمة على الكتيبة دلوقتي وبيشغّل الجنود."
                         else:
-                            prefix = "⭐ [الريس]" if bot_cfg["is_leader"] else f"🫡 [{bot_cfg['agent_name']}]"
+                            prefix = f"🫡 [{bot_cfg['agent_name']}]"
                             reply = f"{prefix} تم استلام أمرك وتفعيله على القاعدة الـ 3D لايف!"
                             if matched_skills:
                                 reply += "\n⚡ مهارة مفعّلة: " + ", ".join(s["name"] for s in matched_skills)
