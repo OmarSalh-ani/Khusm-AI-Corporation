@@ -1,6 +1,6 @@
 # Khusm AI Corporation — Implementation Progress
 
-Last updated: 2025-12-09 (feature/khusm-corporation-v1)
+Last updated: 2025-12-09 (feature/khusm-corporation-v1, milestone 2)
 
 ## Legend
 
@@ -28,7 +28,7 @@ Last updated: 2025-12-09 (feature/khusm-corporation-v1)
 ## Phase 3 — Corporate headquarters
 
 - [~] Reception, CEO suite, 10 department zones, cafeteria, prayer room (layout + signage in 3D)
-- [ ] Full shared facilities list (elevators, server room, tennis, smoking area, etc.)
+- [~] Shared facilities: elevators, server room, recreation/ping pong, veranda, smoking area, security desk
 - [ ] Configurable capacity per department
 
 ## Phase 4 — Employee characters
@@ -40,12 +40,12 @@ Last updated: 2025-12-09 (feature/khusm-corporation-v1)
 ## Phase 5 — Animation & behavior
 
 - [~] Idle, typing, coffee break, greeting animations
-- [ ] Navigation mesh / collision / pathfinding
+- [~] Bounded floor navigation + smooth repositioning; camera follow employee
 - [ ] Needs & schedules simulation
 
 ## Phase 6 — Daily office life
 
-- [ ] Cairo timezone clock modes (real-time / accelerated / manual)
+- [~] Cairo timezone display + configurable modes via Settings (`/api/office-time`)
 
 ## Phase 7–8 — Weather, prayer, seasons
 
@@ -53,14 +53,14 @@ Last updated: 2025-12-09 (feature/khusm-corporation-v1)
 
 ## Phase 9 — Interactive employee management
 
-- [~] Click label opens existing agent modal
-- [ ] Rich employee profile panel
+- [x] Click employee opens profile drawer + 3D follow camera
+- [~] Appearance customization preview (fields only; 3D preview pending)
 
 ## Phase 10 — Task management
 
-- [~] Existing Kanban backend preserved
-- [x] Task columns migration: `priority`, `due_date`, `department`, `project`
-- [ ] Extended statuses (Backlog … Cancelled) + handover history UI
+- [x] Kanban columns: Backlog → Cancelled (DB migration + UI)
+- [x] Task handovers (`task_handovers`, `POST /api/tasks/{id}/handover`)
+- [x] Extended fields: priority, due_date, department, project, required_deliverable
 
 ## Phase 11 — CEO management
 
@@ -79,8 +79,8 @@ Last updated: 2025-12-09 (feature/khusm-corporation-v1)
 
 ## Phase 14–17 — Settings, performance, backend security, integrations
 
-- [x] `company_settings` table + `/api/app-config`
-- [ ] Graphics presets UI wired to `Khusm3D.setQuality`
+- [x] `company_settings` table + `/api/app-config` + `PUT /api/company-settings`
+- [x] Graphics presets UI wired to `Khusm3D.setQuality` + on-stage FPS diagnostics
 - [ ] Auth & roles
 - [x] Integrations **disabled** by default
 
@@ -97,7 +97,7 @@ Last updated: 2025-12-09 (feature/khusm-corporation-v1)
 ## Next implementation steps
 
 1. Playwright startup test + desktop/mobile screenshots into `docs/screenshots/`.
-2. Expand `khusm3d.js` with GLTF workstations/plants (CC0 assets) and nav mesh.
-3. Kanban status model migration + handover table.
-4. Employee profile drawer + appearance editor.
-5. Wire graphics quality + diagnostics overlay to settings.
+2. GLTF furniture (CC0) + proper nav mesh / obstacle avoidance.
+3. Appearance editor with live 3D preview; prayer/weather/seasonal themes.
+4. Auth roles; CEO management console; mobile touch controls.
+5. Measure FPS into `docs/PERFORMANCE_REPORT.md`.

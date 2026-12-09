@@ -38,6 +38,17 @@ def test_routing():
     assert route_message("hey @Writer do this", agents)["agent"]["name"] == "Writer"
 
 
+def test_task_workflow_schema():
+    init_db()
+    with connect() as conn:
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='tasks'").fetchone()[0]
+        assert "in_progress" in sql and "waiting_for_review" in sql
+        conn.execute(
+            "INSERT INTO tasks (title, description, status) VALUES (?,?,?)",
+            ("Smoke task", "desc", "backlog"),
+        )
+
+
 def test_secrets_masked():
     d = row_to_dict({"id": 1, "name": "X", "api_key": "sk-secret", "telegram_bot_token": "123:abc", "is_leader": 1})
     assert d["api_key"] == "***" and d["api_key_set"] is True
@@ -47,5 +58,6 @@ if __name__ == "__main__":
     test_single_leader()
     test_demo_mode()
     test_routing()
+    test_task_workflow_schema()
     test_secrets_masked()
     print("smoke tests passed")

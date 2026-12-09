@@ -21,6 +21,9 @@
   let autoOrbit = true;
   let quality = 'high';
   let stats = { frames: 0, lastFpsAt: 0, fps: 0 };
+  let followAgentId = null;
+  let diagUiAt = 0;
+  const NAV = { xmin: -26, xmax: 26, zmin: -18, zmax: 18 };
 
   const DEPT_LAYOUT = [
     { key: 'claims', label: 'Claims', x: -14, z: 6, color: 0x087f70, desks: 3 },
@@ -279,7 +282,64 @@
       d.screens = screens;
     });
 
+    buildSharedFacilities();
     [[-20, 15], [20, 15], [-20, -8], [20, -8], [0, 10], [-10, 0], [10, 0]].forEach(([px, pz], i) => addPlant(px, pz, 0.85 + (i % 3) * 0.15));
+  }
+
+  function buildSharedFacilities() {
+    const metal = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7, roughness: 0.35 });
+    [-24, 24].forEach(x => {
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(1.4, 5.5, 1.4), metal);
+      shaft.position.set(x, 2.75, 16);
+      scene.add(shaft);
+      const sign = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.2, 0.5),
+        new THREE.MeshBasicMaterial({ map: texSign('Elevator', 'مصعد', BRAND.teal) })
+      );
+      sign.position.set(x, 3.4, 16.75);
+      scene.add(sign);
+    });
+
+    const server = new THREE.Mesh(new THREE.BoxGeometry(5, 2.2, 3), metal);
+    server.position.set(-24, 1.1, -2);
+    scene.add(server);
+    const srvSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.8, 0.6),
+      new THREE.MeshBasicMaterial({ map: texSign('Server Room', 'غرفة السيرفرات', 0x334155) })
+    );
+    srvSign.position.set(-24, 2.6, -0.3);
+    scene.add(srvSign);
+
+    const rec = new THREE.Mesh(new THREE.BoxGeometry(7, 0.08, 5), new THREE.MeshStandardMaterial({ color: 0x1e3a5f }));
+    rec.position.set(24, 0.05, -10);
+    scene.add(rec);
+    const ping = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.06, 1.5), new THREE.MeshStandardMaterial({ color: 0x166534 }));
+    ping.position.set(24, 0.55, -10);
+    scene.add(ping);
+    const recSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 0.6),
+      new THREE.MeshBasicMaterial({ map: texSign('Recreation & Ping Pong', 'ترفيه', BRAND.emerald) })
+    );
+    recSign.position.set(24, 2.2, -8);
+    scene.add(recSign);
+
+    const veranda = new THREE.Mesh(new THREE.BoxGeometry(10, 0.1, 4), new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 }));
+    veranda.position.set(0, 0.05, -19);
+    scene.add(veranda);
+    const smoke = new THREE.Mesh(new THREE.BoxGeometry(3, 0.05, 3), new THREE.MeshStandardMaterial({ color: 0x78716c }));
+    smoke.position.set(12, 0.05, -18.5);
+    scene.add(smoke);
+
+    const sec = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.1, 1.2), new THREE.MeshStandardMaterial({ color: BRAND.navy }));
+    sec.position.set(-12, 0.55, 15);
+    scene.add(sec);
+  }
+
+  function clampNav(x, z) {
+    return {
+      x: Math.max(NAV.xmin, Math.min(NAV.xmax, x)),
+      z: Math.max(NAV.zmin, Math.min(NAV.zmax, z)),
+    };
   }
 
   function createEmployee(agent, idx) {
@@ -489,7 +549,10 @@
         const title = a.job_title || a.rank || a.role || 'Team Member';
         el.innerHTML = `<div class="salute-bubble" id="emp-bubble-${a.id}">مرحباً! Welcome 👋</div>
           <div class="s-name">${a.is_leader ? '⭐ ' : ''}${escHtml(a.name)} · ${escHtml(title)}</div>`;
-        el.onclick = () => { if (window.openAgentModal) window.openAgentModal(a.id); };
+        el.onclick = () => {
+          if (window.openEmployeeProfile) window.openEmployeeProfile(a.id);
+          else if (window.openAgentModal) window.openAgentModal(a.id);
+        };
         labelsContainer.appendChild(el);
         rig.labelEl = el;
         rig.bubbleEl = document.getElementById('emp-bubble-' + a.id);
@@ -524,6 +587,12 @@
     }
   }
 
+  function followEmployee(agentId) {
+    followAgentId = agentId;
+    autoOrbit = false;
+    desiredCam = null;
+  }
+
   function getDiagnostics() {
     return {
       fps: Math.round(stats.fps),
@@ -551,8 +620,15 @@
       camRadius = THREE.MathUtils.lerp(camRadius, desiredCam.radius, 0.06);
       camHeight = THREE.MathUtils.lerp(camHeight, desiredCam.height, 0.06);
       camTarget.lerp(desiredCam.target, 0.06);
-    } else if (autoOrbit && !isDragging) {
+    } else if (autoOrbit && !isDragging && !followAgentId) {
       camAngle += dt * 0.045;
+    }
+
+    if (followAgentId && employeeRigs.has(followAgentId)) {
+      const g = employeeRigs.get(followAgentId).group;
+      const p = g.position;
+      camTarget.lerp(new THREE.Vector3(p.x, 1.5, p.z), 0.08);
+      camRadius = THREE.MathUtils.lerp(camRadius, 14, 0.05);
     }
 
     camera.position.x = camTarget.x + Math.sin(camAngle) * camRadius;
@@ -564,6 +640,11 @@
     const h = renderer.domElement.clientHeight;
 
     employeeRigs.forEach(rig => {
+      const tp = rig.targetPos;
+      const c = clampNav(tp.x, tp.z);
+      rig.group.position.x = THREE.MathUtils.lerp(rig.group.position.x, c.x, Math.min(1, dt * 3));
+      rig.group.position.z = THREE.MathUtils.lerp(rig.group.position.z, c.z, Math.min(1, dt * 3));
+
       if (rig.state === 'greeting') {
         rig.greetTimer -= dt;
         rig.armR.rotation.x = THREE.MathUtils.lerp(rig.armR.rotation.x, -1.6, 0.18);
@@ -603,12 +684,21 @@
       }
     });
 
+    if (t - diagUiAt > 0.5) {
+      diagUiAt = t;
+      const el = document.getElementById('hqDiagnostics');
+      if (el) {
+        const d = getDiagnostics();
+        el.textContent = `FPS ${d.fps} · ${d.quality} · ${d.active_characters} staff · △${d.triangles || '—'}`;
+      }
+    }
+
     renderer.render(scene, camera);
   }
 
   const api = {
     init, syncSoldiers, triggerSalute, setCommanderAvatar, setHallTheme, focusCamera,
-    syncEmployees: syncSoldiers, triggerGreeting: triggerSalute, setQuality, getDiagnostics,
+    syncEmployees: syncSoldiers, triggerGreeting: triggerSalute, setQuality, getDiagnostics, followEmployee,
   };
   window.Khusm3D = api;
   window.Army3D = api;

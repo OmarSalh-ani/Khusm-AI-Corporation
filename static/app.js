@@ -20,7 +20,7 @@ const I18N = {
   ar: {
     brandTitle: 'Khusm AI Corporation', brandSub: 'المقر الافتراضي • قاعدة بيانات واحدة',
     navOverview: 'المقر الرئيسي 3D', navAgents: 'الموظفون والوكلاء', navEmployees: 'الموظفين', navMemory: 'المعرفة المؤسسية',
-    navKanban: 'لوحة المهام', navApprovals: 'الموافقات', navLogs: 'السجلات والاستهلاك',
+    navKanban: 'لوحة المهام', navApprovals: 'الموافقات', navSettings: 'الإعدادات', navLogs: 'السجلات والاستهلاك',
     theme: 'المظهر', refresh: 'تحديث', office2d: 'المكتب الحي 2D',
     chatTitle: 'محادثة مع الريس (بالميموري الموحد)', verifyLabel: 'تحقق متقاطع', send: 'إرسال',
     agentsTitle: 'إدارة الوكلاء', addAgent: 'إضافة وكيل', memoryTitle: 'خزنة الميموري الموحد (FTS5)',
@@ -32,7 +32,7 @@ const I18N = {
   en: {
     brandTitle: 'Khusm AI Corporation', brandSub: 'Virtual HQ • Single SQLite DB',
     navOverview: 'Headquarters 3D', navAgents: 'Employees & Agents', navEmployees: 'Employees', navMemory: 'Corporate Memory',
-    navKanban: 'Attention Board', navApprovals: 'Approvals', navLogs: 'Logs & Usage',
+    navKanban: 'Tasks', navApprovals: 'Approvals', navSettings: 'Settings', navLogs: 'Logs & Usage',
     theme: 'Theme', refresh: 'Refresh', office2d: '2D Live Office',
     chatTitle: 'Chat with Leader (Unified Memory)', verifyLabel: 'Cross-Verify', send: 'Send',
     agentsTitle: 'Agents Roster', addAgent: 'Add Agent', memoryTitle: 'Unified Memory Vault (FTS5)',
@@ -239,14 +239,14 @@ async function loadEmployees() {
     });
     el.innerHTML = agts.map(a => {
       const b = botByAgent[a.id];
-      const current = tasks.filter(t => t.assignee_agent_id === a.id && (t.status === 'working' || t.status === 'waiting'))
+      const current = tasks.filter(t => t.assignee_agent_id === a.id && isActiveTaskStatus(t.status))
         .sort((x, y) => y.id - x.id)[0];
       const lastLog = tgLogs.filter(l => l.agent_id === a.id).slice(-1)[0];
       return `
         <div class="agent-card ${a.is_leader ? 'leader' : ''}">
           <div class="row" style="justify-content:space-between">
             <div>
-              <b>${esc(a.rank || 'Captain')} ${esc(a.name)}</b>
+              <b>${esc(a.job_title || a.rank || '')} ${esc(a.name)}</b>
               ${a.is_leader ? `<span class="chip" style="background:var(--amber);color:#451a03">${I18N[lang].leader}</span>` : ''}
               <span class="chip">${a.status === 'working' ? '🟢 شغال' : '⚪ فاضي'}</span>
               <div class="muted">${esc(a.role || '')}</div>
@@ -283,7 +283,9 @@ function openAgentModal(id = null) {
   document.getElementById('a-id').value = a ? a.id : '';
   document.getElementById('modalTitle').textContent = a ? `✏️ ${a.name}` : `➕ ${I18N[lang].addAgent}`;
   document.getElementById('f-name').value = a ? a.name : '';
-  document.getElementById('f-rank').value = a ? (a.rank || 'Captain') : 'Captain';
+  document.getElementById('f-rank').value = a ? (a.rank || 'Specialist') : 'Specialist';
+  if (document.getElementById('f-job-title')) document.getElementById('f-job-title').value = a ? (a.job_title || '') : '';
+  if (document.getElementById('f-employee-type')) document.getElementById('f-employee-type').value = a ? (a.employee_type || 'simulated') : 'simulated';
   document.getElementById('f-role').value = a ? a.role : '';
   if (document.getElementById('f-hall')) document.getElementById('f-hall').value = a && a.hall_id ? a.hall_id : (halls[0]?.id || '');
   document.getElementById('f-provider').value = a ? (a.provider || 'telegram') : 'telegram';
@@ -306,6 +308,8 @@ async function saveAgent() {
   const payload = {
     name: document.getElementById('f-name').value.trim(),
     rank: document.getElementById('f-rank').value,
+    job_title: document.getElementById('f-job-title')?.value.trim() || '',
+    employee_type: document.getElementById('f-employee-type')?.value || 'simulated',
     hall_id: document.getElementById('f-hall')?.value ? Number(document.getElementById('f-hall').value) : null,
     role: document.getElementById('f-role').value.trim() || 'assistant',
     provider: document.getElementById('f-provider').value || 'telegram',
@@ -376,46 +380,85 @@ async function exportSingleDb() {
   a.click();
 }
 
+const TASK_COLUMNS = [
+  ['backlog', 'Backlog'],
+  ['new', 'New'],
+  ['in_progress', 'In Progress'],
+  ['waiting_for_review', 'Review'],
+  ['blocked', 'Blocked'],
+  ['completed', 'Completed'],
+  ['cancelled', 'Cancelled'],
+];
+
+function isActiveTaskStatus(s) {
+  return ['in_progress', 'working', 'new'].includes(s);
+}
+
 // Kanban
 async function loadTasks() {
-  // The reassign dropdown needs the agent list; loadAll runs loaders
-  // concurrently, so fetch it here if loadAgents hasn't filled it yet.
   if (!agents.length) { try { agents = await api('/api/agents'); } catch (e) {} }
   const ts = await api('/api/tasks');
-  const cols = { waiting: [], working: [], done: [], failed: [] };
-  ts.forEach(t => (cols[t.status] || cols.waiting).push(t));
-  document.getElementById('kanbanBoard').innerHTML = Object.entries(cols).map(([k, list]) => `
+  const cols = Object.fromEntries(TASK_COLUMNS.map(([k]) => [k, []]));
+  ts.forEach(t => {
+    const k = cols[t.status] ? t.status : (t.status === 'working' ? 'in_progress' : t.status === 'waiting' ? 'backlog' : 'backlog');
+    (cols[k] || cols.backlog).push(t);
+  });
+  document.getElementById('kanbanBoard').innerHTML = TASK_COLUMNS.map(([k, label]) => {
+    const list = cols[k] || [];
+    return `
     <div class="k-col">
-      <h3>${k} (${list.length})</h3>
+      <h3>${label} (${list.length})</h3>
       ${list.map(t => `
         <div class="k-task">
           <b>${esc(t.title)}</b>
-          ${t.assignee_name ? `<div class="muted">🤖 ${esc(t.assignee_name)}</div>` : ''}
+          ${t.project ? `<div class="muted">📁 ${esc(t.project)}</div>` : ''}
+          ${t.department ? `<div class="muted">🏢 ${esc(t.department)}</div>` : ''}
+          ${t.priority ? `<span class="chip">${esc(t.priority)}</span>` : ''}
+          ${t.assignee_name ? `<div class="muted">👤 ${esc(t.assignee_name)}</div>` : ''}
           ${t.description ? `<div class="muted">${esc(t.description)}</div>` : ''}
-          ${t.result ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">✅ النتيجة: ${esc(t.result.slice(0, 500))}${t.result.length > 500 ? '…' : ''}</div>` : ''}
-          <div class="row" style="margin-top:8px">
-            ${t.assignee_agent_id && (k === 'waiting' || k === 'working') ? `<button class="btn amber" onclick="dispatchTask(${t.id})">📤 إرسال للجروب</button>` : ''}
-            ${k !== 'working' ? `<button class="btn ghost" onclick="setTask(${t.id},'working')">Working</button>` : ''}
-            ${k !== 'done' ? `<button class="btn ok" onclick="setTask(${t.id},'done')">Done</button>` : ''}
+          ${t.result ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">✅ ${esc(t.result.slice(0, 400))}${t.result.length > 400 ? '…' : ''}</div>` : ''}
+          <div class="row" style="margin-top:8px;flex-wrap:wrap">
+            ${k !== 'in_progress' ? `<button class="btn ghost" onclick="setTask(${t.id},'in_progress')">Start</button>` : ''}
+            ${k !== 'completed' ? `<button class="btn ok" onclick="setTask(${t.id},'completed')">Complete</button>` : ''}
+            ${k !== 'blocked' ? `<button class="btn amber" onclick="setTask(${t.id},'blocked')">Block</button>` : ''}
             <button class="btn danger" onclick="deleteTask(${t.id})">✕</button>
           </div>
           <div class="row" style="margin-top:6px">
-            <select onchange="reassignTask(${t.id}, this.value)" style="flex:1">
-              <option value="">إعادة تعيين لـ…</option>
-              ${agents.map(a => `<option value="${a.id}" ${t.assignee_agent_id === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+            <select onchange="handoverTask(${t.id}, this.value)" style="flex:1">
+              <option value="">Handover to…</option>
+              ${agents.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}
             </select>
           </div>
         </div>
       `).join('')}
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
+}
+
+async function handoverTask(taskId, toAgentId) {
+  if (!toAgentId) return;
+  const out = prompt('Delivered output (optional):', '') || '';
+  const next = prompt('Next required action (optional):', '') || '';
+  await api(`/api/tasks/${taskId}/handover`, 'POST', {
+    to_agent_id: Number(toAgentId),
+    delivered_output: out,
+    next_action: next,
+  });
+  loadTasks();
 }
 
 async function addTask() {
   const title = document.getElementById('t-title').value.trim();
   if (!title) return;
   const assignee = document.getElementById('t-assignee').value;
-  await api('/api/tasks', 'POST', { title, assignee_agent_id: assignee ? Number(assignee) : null });
+  await api('/api/tasks', 'POST', {
+    title,
+    assignee_agent_id: assignee ? Number(assignee) : null,
+    project: document.getElementById('t-project')?.value.trim() || '',
+    department: document.getElementById('t-department')?.value.trim() || '',
+    priority: document.getElementById('t-priority')?.value || 'normal',
+    status: 'new',
+  });
   document.getElementById('t-title').value = '';
   scene3D().triggerSalute(assignee ? [Number(assignee)] : null, 'Task received ✓');
   loadTasks();
@@ -751,7 +794,83 @@ async function toggleSkill(id, enabled) { await api(`/api/skills/${id}`, 'PUT', 
 async function delSkill(id) { await api(`/api/skills/${id}`, 'DELETE'); loadSkills(); }
 
 let loadAllRetryTimer = null;
-const _LOADERS = [loadAppConfig, loadCommander, loadProviders, loadStats, loadAgents, loadEmployees, loadMemory, loadSkills, loadTasks, loadApprovals, loadLogs, loadUsage, loadTgHub, loadConnections, loadHalls];
+async function loadSettings() {
+  try {
+    const s = await api('/api/company-settings');
+    if (document.getElementById('set-company')) document.getElementById('set-company').value = s.company_name || '';
+    if (document.getElementById('set-ceo')) document.getElementById('set-ceo').value = s.ceo_name || '';
+    if (document.getElementById('set-quality')) document.getElementById('set-quality').value = s.graphics_quality || 'high';
+    if (document.getElementById('set-time-mode')) document.getElementById('set-time-mode').value = s.office_time_mode || 'realtime';
+    if (document.getElementById('set-time-speed')) document.getElementById('set-time-speed').value = s.office_time_speed ?? 4;
+    if (document.getElementById('set-time-offset')) document.getElementById('set-time-offset').value = s.office_time_offset_sec ?? 0;
+    applyGraphicsQuality();
+  } catch (_) {}
+}
+
+async function saveCompanySettings() {
+  await api('/api/company-settings', 'PUT', {
+    company_name: document.getElementById('set-company')?.value.trim(),
+    ceo_name: document.getElementById('set-ceo')?.value.trim(),
+    graphics_quality: document.getElementById('set-quality')?.value,
+    office_time_mode: document.getElementById('set-time-mode')?.value,
+    office_time_speed: Number(document.getElementById('set-time-speed')?.value || 4),
+    office_time_offset_sec: Number(document.getElementById('set-time-offset')?.value || 0),
+  });
+  applyGraphicsQuality();
+  tickOfficeClock();
+  loadAppConfig();
+}
+
+function applyGraphicsQuality() {
+  const q = document.getElementById('set-quality')?.value || 'high';
+  scene3D().setQuality(q);
+}
+
+async function tickOfficeClock() {
+  try {
+    const t = await api('/api/office-time');
+    const el = document.getElementById('officeClock');
+    const prev = document.getElementById('set-clock-preview');
+    const line = `${t.display} · ${t.mode}${t.is_work_hours ? ' · work hours' : ''}`;
+    if (el) el.textContent = line;
+    if (prev) prev.textContent = line;
+  } catch (_) {}
+}
+
+async function openEmployeeProfile(id) {
+  if (!agents.length) try { agents = await api('/api/agents'); } catch (e) {}
+  const a = agents.find(x => x.id === id);
+  if (!a) return;
+  const tasks = await api('/api/tasks').catch(() => []);
+  const mine = tasks.filter(t => t.assignee_agent_id === id).slice(0, 8);
+  const drawer = document.getElementById('employeeDrawer');
+  const body = document.getElementById('employeeDrawerBody');
+  body.innerHTML = `
+    <h2>${esc(a.name)}</h2>
+    <div class="muted">${esc(a.job_title || a.rank || '')} · ${esc(a.employee_type || 'simulated')}</div>
+    <p style="font-size:13px">${esc(a.role || '')}</p>
+    <p><span class="chip">${a.status === 'working' ? '🟢 Active' : '⚪ Available'}</span></p>
+    <h3 style="font-size:14px;margin:12px 0 6px">Assigned tasks</h3>
+    ${mine.length ? mine.map(t => `<div class="mem-item"><b>${esc(t.title)}</b><div class="muted">${esc(t.status)}</div></div>`).join('') : '<div class="muted">No tasks assigned.</div>'}
+    <div class="row" style="margin-top:12px">
+      <button class="btn" onclick="scene3D().followEmployee(${a.id})">Follow in 3D</button>
+      <button class="btn ghost" onclick="openAgentModal(${a.id})">Edit</button>
+    </div>
+  `;
+  drawer.classList.add('open');
+  drawer.setAttribute('aria-hidden', 'false');
+  scene3D().followEmployee(a.id);
+}
+
+function closeEmployeeDrawer() {
+  const drawer = document.getElementById('employeeDrawer');
+  drawer.classList.remove('open');
+  drawer.setAttribute('aria-hidden', 'true');
+}
+
+window.openEmployeeProfile = openEmployeeProfile;
+
+const _LOADERS = [loadAppConfig, loadCommander, loadProviders, loadStats, loadAgents, loadEmployees, loadMemory, loadSkills, loadTasks, loadApprovals, loadLogs, loadUsage, loadTgHub, loadConnections, loadHalls, loadSettings];
 async function loadAll(only = null) {
   // Load sections in small batches so the free Render instance never gets
   // 13 heavy requests at once (a burst can stall it past the 5s health
@@ -777,3 +896,5 @@ async function loadAll(only = null) {
 
 loadAll();
 setInterval(() => { loadStats(); loadLogs(); loadEmployees(); loadGroupFeed(); }, 30000);
+setInterval(tickOfficeClock, 15000);
+tickOfficeClock();

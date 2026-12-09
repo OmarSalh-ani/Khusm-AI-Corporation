@@ -250,7 +250,7 @@ def _record_inbound(agent_id, bot_username, chat_id, sender_name, text):
         if not text.startswith("/"):
             cur = conn.execute(
                 "INSERT INTO tasks (title, description, status, assignee_agent_id) VALUES (?,?,?,?)",
-                (text[:120], f"Order via @{bot_username}", "working", agent_id),
+                (text[:120], f"Order via @{bot_username}", "in_progress", agent_id),
             )
             task_id = cur.lastrowid
     return task_id

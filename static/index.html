@@ -28,6 +28,7 @@
     <button class="nav-btn" data-view="skills">⚡ <span data-i18n="navSkills">المهارات (Skills)</span></button>
     <button class="nav-btn" data-view="kanban">🎯 <span data-i18n="navKanban">المهام</span></button>
     <button class="nav-btn" data-view="approvals">✅ <span data-i18n="navApprovals">الموافقات</span> <span id="navPendingBadge" class="nav-badge" style="display:none">0</span></button>
+    <button class="nav-btn" data-view="settings">⚙️ <span data-i18n="navSettings">الإعدادات</span></button>
     <button class="nav-btn" data-view="logs">📜 <span data-i18n="navLogs">السجلات واللوجستيات</span></button>
 
     <div class="sidebar-footer">
@@ -80,6 +81,8 @@
           </h2>
           <div class="row" id="hallTabs" style="margin-bottom:12px"></div>
           <div class="army3d-stage" id="army3dStage">
+            <div class="hq-diagnostics" id="hqDiagnostics">FPS —</div>
+            <div class="office-clock" id="officeClock">—</div>
             <div class="army3d-labels" id="army3dLabels"></div>
           </div>
         </div>
@@ -149,7 +152,7 @@
           </div>
         </div>
         <div class="card" style="margin-top:14px">
-          <h2>💬 سجل الجروب (Group Feed) — My army 🪖</h2>
+          <h2>💬 سجل الجروب (Group Feed)</h2>
           <div id="groupFeedList" class="chat-box" style="max-height:360px"></div>
           <div class="row" style="margin-top:10px">
             <select id="gf-agent" style="width:200px"></select>
@@ -238,10 +241,18 @@
           <h2>📋 <span data-i18n="kanbanTitle">لوحة المهام (Attention Board)</span></h2>
           <div class="row" style="margin-bottom:14px">
             <input id="t-title" style="flex:2" placeholder="مهمة جديدة… / New task…">
-            <select id="t-assignee" style="width:180px"></select>
+            <input id="t-project" style="flex:1" placeholder="Project">
+            <input id="t-department" style="flex:1" placeholder="Department">
+            <select id="t-priority" style="width:110px">
+              <option value="low">Low</option>
+              <option value="normal" selected>Normal</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+            <select id="t-assignee" style="width:160px"></select>
             <button class="btn" onclick="addTask()">＋ <span data-i18n="add">إضافة</span></button>
           </div>
-          <div class="kanban" id="kanbanBoard"></div>
+          <div class="kanban kanban-wide" id="kanbanBoard"></div>
         </div>
       </section>
 
@@ -254,6 +265,39 @@
             <button class="btn amber" onclick="addApproval()">＋ <span data-i18n="add">إضافة</span></button>
           </div>
           <div id="approvalsList"></div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="view" id="view-settings">
+        <div class="grid-2">
+          <div class="card">
+            <h2>🏢 Company & Branding</h2>
+            <label>Company name</label><input id="set-company" placeholder="Khusm AI Corporation">
+            <label>CEO name</label><input id="set-ceo" placeholder="Elmistro">
+            <label>Graphics quality</label>
+            <select id="set-quality" onchange="applyGraphicsQuality()">
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high" selected>High</option>
+              <option value="ultra">Ultra</option>
+            </select>
+            <button class="btn ok" style="margin-top:12px" onclick="saveCompanySettings()">Save settings</button>
+          </div>
+          <div class="card">
+            <h2>🕐 Office time (Cairo)</h2>
+            <div class="muted" id="set-clock-preview">—</div>
+            <label>Mode</label>
+            <select id="set-time-mode">
+              <option value="realtime">Real-time</option>
+              <option value="accelerated">Accelerated</option>
+              <option value="manual">Manual offset</option>
+              <option value="paused">Paused</option>
+            </select>
+            <label>Speed (accelerated)</label><input id="set-time-speed" type="number" min="0.5" max="120" step="0.5" value="4">
+            <label>Offset (seconds)</label><input id="set-time-offset" type="number" value="0">
+            <button class="btn" style="margin-top:12px" onclick="saveCompanySettings()">Apply office time</button>
+          </div>
         </div>
       </section>
 
@@ -286,6 +330,11 @@
   </div>
 </div>
 
+<aside class="employee-drawer" id="employeeDrawer" aria-hidden="true">
+  <button class="btn ghost" onclick="closeEmployeeDrawer()" style="margin-bottom:8px">✕ Close</button>
+  <div id="employeeDrawerBody"><div class="muted">Select an employee in the 3D HQ.</div></div>
+</aside>
+
 <!-- Add / Edit Agent Modal -->
 <div class="modal-backdrop" id="agentModal">
   <div class="modal">
@@ -293,21 +342,32 @@
     <input type="hidden" id="a-id">
     <label>Name / الاسم</label><input id="f-name" placeholder="e.g. Support">
     <div class="row">
-      <div style="flex:1"><label>Military Rank / الرتبة العسكرية</label>
-        <select id="f-rank">
-          <option value="General">General — لواء</option>
-          <option value="Colonel">Colonel — عقيد</option>
-          <option value="Major">Major — رائد</option>
-          <option value="Captain" selected>Captain — نقيب</option>
-          <option value="Lieutenant">Lieutenant — ملازم</option>
-          <option value="Sergeant">Sergeant — رقيب</option>
+      <div style="flex:1"><label>Job title / المسمى الوظيفي</label><input id="f-job-title" placeholder="e.g. Claims Analyst"></div>
+      <div style="flex:1"><label>Employee type</label>
+        <select id="f-employee-type">
+          <option value="human">Human</option>
+          <option value="simulated" selected>Simulated</option>
+          <option value="ai_agent">Connected AI agent (inactive)</option>
         </select>
       </div>
-      <div style="flex:1"><label>Role / الوظيفة</label><input id="f-role" placeholder="e.g. Intel / Operations"></div>
     </div>
-    <label>Command Hall / قاعة التحكم</label><select id="f-hall"></select>
+    <label>Role / الوظيفة</label><input id="f-role" placeholder="Responsibilities summary">
+    <div class="row">
+      <div style="flex:1"><label>Level / المستوى</label>
+        <select id="f-rank">
+          <option value="CEO">CEO</option>
+          <option value="Director">Director</option>
+          <option value="Manager">Manager</option>
+          <option value="Lead">Lead</option>
+          <option value="Specialist" selected>Specialist</option>
+          <option value="Engineer">Engineer</option>
+        </select>
+      </div>
+      <div style="flex:1"></div>
+    </div>
+    <label>Department / القسم</label><select id="f-hall"></select>
     <label>📡 Telegram Bot Token (الأساسي — من @BotFather)</label><input id="f-tg" type="password" placeholder="123456:ABC...">
-    <label>System Prompt / تعليمات الجندي</label><textarea id="f-prompt" rows="2"></textarea>
+    <label>System Prompt / تعليمات الوكيل (اختياري)</label><textarea id="f-prompt" rows="2"></textarea>
     <details style="margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--bg2)">
       <summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--muted)">⚙️ مزود API خارجي (اختياري / Optional)</summary>
       <div class="row">
@@ -329,7 +389,7 @@
 </div>
 
 <script src="/static/config.js?v=6"></script>
-<script src="/static/khusm3d.js?v=1"></script>
-<script src="/static/app.js?v=14"></script>
+<script src="/static/khusm3d.js?v=2"></script>
+<script src="/static/app.js?v=15"></script>
 </body>
 </html>

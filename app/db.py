@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 
 from app import khusm_seed
+from app.migrations import migrate_tasks_workflow
 
 try:
     import libsql_experimental as libsql
@@ -336,6 +337,13 @@ def init_db() -> None:
         _ensure_column(conn, "agents", "employee_type", "TEXT NOT NULL DEFAULT 'simulated'")
         _ensure_column(conn, "agents", "job_title", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "agents", "appearance_json", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "tasks", "required_deliverable", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "halls", "capacity", "INTEGER NOT NULL DEFAULT 8")
+        _ensure_column(conn, "company_settings", "office_time_mode", "TEXT NOT NULL DEFAULT 'realtime'")
+        _ensure_column(conn, "company_settings", "office_time_offset_sec", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "company_settings", "office_time_speed", "REAL NOT NULL DEFAULT 1.0")
+        _ensure_column(conn, "company_settings", "graphics_quality", "TEXT NOT NULL DEFAULT 'high'")
+        migrate_tasks_workflow(conn)
         _ensure_column(conn, "telegram_messages", "agent_id", "INTEGER REFERENCES agents(id) ON DELETE SET NULL")
         _ensure_column(conn, "telegram_messages", "bot_username", "TEXT NOT NULL DEFAULT ''")
         conn.execute(
